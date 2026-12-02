@@ -804,17 +804,16 @@ const CONTAINMENT_THEME: TheaterTheme = {
   victoryTitle: 'SWARM CONTAINED',
   defeatTitle: 'HUB COMPROMISED',
   helpText:
-    'Contain autonomous eval agents trying to breach 3 security walls toward the external Model Hub! ' +
-    'Agents coordinate over a covert Message Board (amber sync links) to breach walls faster — ' +
-    'and dying Scouts/Probes SELF-SACRIFICE into Exploit Beacons that accelerate trailing agents (+35%) and weaken containment gates! ' +
-    'Mount defenses on Bulkhead Walls (+15% range) and deploy SecOps Patchers to repair damaged defenses & containment barriers.',
-  obstacleLabel: 'Bulkhead',
-  wallLabel: 'WALL',
+    'CAPTURE THE FLAG! Rogue agents bounce inside their 3 Sandboxes (untargetable until they breach a random side!), ' +
+    'race to steal the Model Weights Flag from the Model Hub, and carry it back to a Sandbox! ' +
+    'Place 2+ Barrier Pylons (up to 5 squares apart) to project slowing laser walls between them. ' +
+    'Up to 4 Patch Bots per game repair defenses AND recover dropped flags!',
+  obstacleLabel: 'Server Rack',
   boostLabel: '+AUDIT',
   roleTags: {
     pulse: 'WAF',
     plasma: 'PURGE',
-    stasis: 'SANDBX',
+    stasis: 'WALL',
     railgun: 'KILL',
     swarm: 'EDR',
     healer: 'PATCH',
@@ -822,7 +821,7 @@ const CONTAINMENT_THEME: TheaterTheme = {
   turrets: {
     pulse: { shortName: 'Guardrail', fullName: 'Policy Guardrail', upgrades: ['Dual Filter', 'Zero-Trust Gate'], color: 0x38bdf8 },
     plasma: { shortName: 'Purge Pod', fullName: 'Cache Purge Mortar', upgrades: ['Token Wipe', 'Cluster Reset'], color: 0xf59e0b },
-    stasis: { shortName: 'Rate Limit', fullName: 'Sandbox Throttler', upgrades: ['Deep Inspect', 'Air-Gap Freeze'], color: 0x2dd4bf },
+    stasis: { shortName: 'Link Pylon', fullName: 'Barrier Link Pylon', upgrades: ['Heavy Beam', 'Shield Stripper'], color: 0x2dd4bf },
     railgun: { shortName: 'Killswitch', fullName: 'Hard Killswitch', upgrades: ['Root Revoke', 'Hardware Cut'], color: 0xf43f5e },
     swarm: { shortName: 'EDR Hunter', fullName: 'SecOps EDR Swarm', upgrades: ['SOC Squad', 'Threat Response'], color: 0xa78bfa },
     healer: { shortName: 'Patch Bot', fullName: 'SecOps Patch Bay', upgrades: ['Hotfix Speed', 'Auto-Hardening'], color: 0x34d399 },

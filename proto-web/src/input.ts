@@ -58,7 +58,7 @@ export const REASON_TEXT: Record<string, string> = {
   ok: 'Placed', outside: 'Outside grid', reserved: 'Reserved cell', asteroid: 'Asteroid',
   occupied: 'Occupied', enemy: 'Enemy in cell', funds: 'Not enough credits',
   'blocks-path': 'Would block route', 'unknown-player': 'Unknown player',
-  'unknown-turret': 'Unknown turret', 'healer-limit': 'Max 1 Healer per player',
+  'unknown-turret': 'Unknown turret', 'healer-limit': 'Healer limit reached',
   over: 'Match over', 'full-hp': 'Already full HP',
 };
 

@@ -161,6 +161,12 @@ export interface Enemy {
   divertDx?: number;
   divertDy?: number;
   divertSteps?: number;
+  inSandbox?: boolean;
+  sandboxT?: number;
+  sandboxIdx?: number;
+  sandboxVx?: number;
+  sandboxVy?: number;
+  carryingFlag?: boolean;
 }
 
 export interface SeaMine {
@@ -218,6 +224,7 @@ export interface Knight {
   life: number;
   targetTowerId?: number;
   healRate?: number;
+  carryingFlag?: boolean;
 }
 
 export interface FireZone {
@@ -232,15 +239,24 @@ export interface FireZone {
   towerId: number;
 }
 
-export interface ContainmentWall {
-  id: number;
-  name: string;
+export interface BarrierLink {
+  aId: number;
+  bId: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  slowFactor: number;
+  dps: number;
+  tier: number;
+  owner: number;
+}
+
+export interface ModelFlag {
+  state: 'hub' | 'carried-enemy' | 'dropped' | 'carried-patch';
   x: number;
-  hp: number;
-  maxHp: number;
-  breached: boolean;
-  color: number;
-  gateYs: number[];
+  y: number;
+  carrierId: number;
 }
 
 export interface ExploitBeacon {
@@ -361,7 +377,8 @@ export class Game {
   mines: SeaMine[] = [];
   knights: Knight[] = [];
   fireZones: FireZone[] = [];
-  containmentWalls: ContainmentWall[] = [];
+  barrierLinks: BarrierLink[] = [];
+  modelFlag: ModelFlag | null = null;
   exploitBeacons: ExploitBeacon[] = [];
   beams: Beam[] = [];
   rings: Ring[] = [];
@@ -369,6 +386,7 @@ export class Game {
   popups: Popup[] = [];
   meteors: Meteor[] = [];
   dist: Int16Array;
+  returnDist: Int16Array;
   private queue: Int32Array;
   paused = true;
   over: 'won' | 'lost' | null = null;
@@ -432,6 +450,7 @@ export class Game {
     this.wallMask = new Uint8Array(n);
     this.towerAt = new Array(n).fill(null);
     this.dist = new Int16Array(n);
+    this.returnDist = new Int16Array(n);
     this.queue = new Int32Array(n);
     this.reset(playerCount, 0);
   }
@@ -583,6 +602,7 @@ export class Game {
       this.wallMask = new Uint8Array(n);
       this.towerAt = new Array(n).fill(null);
       this.dist = new Int16Array(n);
+      this.returnDist = new Int16Array(n);
       this.queue = new Int32Array(n);
     } else {
       this.asteroid.fill(0);
@@ -615,13 +635,15 @@ export class Game {
     for (const k of this.knights) k.active = false;
     for (const fz of this.fireZones) fz.active = false;
     for (const eb of this.exploitBeacons) eb.active = false;
-    this.containmentWalls = m.mechanic === 'containment-breach'
-      ? [
-          { id: 1, name: 'SANDBOX PERIMETER', x: 8, hp: 360, maxHp: 360, breached: false, color: 0xf59e0b, gateYs: [2, 3, 7, 8, 12, 13] },
-          { id: 2, name: 'DMZ FIREWALL', x: 15, hp: 460, maxHp: 460, breached: false, color: 0x38bdf8, gateYs: [2, 3, 7, 8, 12, 13] },
-          { id: 3, name: 'AIR-GAP VAULT', x: 21, hp: 580, maxHp: 580, breached: false, color: 0x34d399, gateYs: [2, 3, 7, 8, 12, 13] },
-        ]
-      : [];
+    this.barrierLinks = [];
+    this.modelFlag = m.mechanic === 'containment-breach'
+      ? {
+          state: 'hub',
+          x: m.exits[0][0] + 0.5,
+          y: (m.exits.reduce((s, [, ey]) => s + ey, 0) / Math.max(1, m.exits.length)) + 0.5,
+          carrierId: 0,
+        }
+      : null;
     for (const b of this.beams) b.active = false;
     for (const r of this.rings) r.active = false;
     for (const pt of this.particles) pt.active = false;
@@ -670,8 +692,41 @@ export class Game {
 
   private rebuild(): void {
     computeDist(this.w, this.h, this.blocked, this.currentMap.exits, this.dist, this.queue);
+    computeDist(this.w, this.h, this.blocked, this.currentMap.spawns, this.returnDist, this.queue);
+    this.rebuildBarrierLinks();
     this.towerVersion++;
     this.pathVersion++;
+  }
+
+  private rebuildBarrierLinks(): void {
+    this.barrierLinks = [];
+    if (this.currentMap.mechanic !== 'containment-breach') return;
+    const pylons = this.towers.filter(t => t.def.id === 'stasis' && t.hp > 0);
+    if (pylons.length < 2) return;
+    for (let i = 0; i < pylons.length; i++) {
+      for (let j = i + 1; j < pylons.length; j++) {
+        const a = pylons[i];
+        const b = pylons[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist <= 5.05) {
+          const sa = this.towerStats(a);
+          const sb = this.towerStats(b);
+          const tier = Math.max(a.tier, b.tier);
+          this.barrierLinks.push({
+            aId: a.id,
+            bId: b.id,
+            x1: a.x + 0.5,
+            y1: a.y + 0.5,
+            x2: b.x + 0.5,
+            y2: b.y + 0.5,
+            slowFactor: Math.min(sa.slowFactor, sb.slowFactor, 0.48),
+            dps: 14 + tier * 10,
+            tier,
+            owner: a.owner,
+          });
+        }
+      }
+    }
   }
 
   totalCredits(): number { return this.credits.reduce((a, b) => a + b, 0); }
@@ -730,6 +785,11 @@ export class Game {
   }
 
   playerHasHealer(owner: number): boolean {
+    if (this.currentMap.mechanic === 'containment-breach') {
+      let total = 0;
+      for (const t of this.towers) if (t.def.id === 'healer') total++;
+      return total >= 4;
+    }
     for (const t of this.towers) {
       if (t.owner === owner && t.def.id === 'healer') return true;
     }
@@ -910,6 +970,7 @@ export class Game {
         }
       }
     }
+    this.rebuildBarrierLinks();
     this.towerVersion++;
     return { ok: true, reason: 'ok', cost: u.cost, tier: t.tier, name: u.name };
   }
@@ -941,6 +1002,7 @@ export class Game {
     this.credits[p] -= c.cost;
     this.ledger.spent += c.cost;
     t.hp = t.maxHp;
+    this.rebuildBarrierLinks();
     this.towerVersion++;
     this.emitSound('ui-repair');
     this.spawnParticles(t.x + 0.5, t.y + 0.5, 8, 0x82e3b4, 2.2, 2.4);
@@ -1379,13 +1441,16 @@ export class Game {
     const spdScale = speedScale ?? (this.mode === 'normal' ? this.waveSpeedScale(Math.max(1, this.waveCursor)) : 1);
     const maxHp = def.hp * scale;
     const maxShield = def.shield * scale;
+    const isSandboxSpawn = this.currentMap.mechanic === 'containment-breach' && this.mode === 'normal';
+    const sandboxIdx = this.currentMap.spawns.findIndex(([sx, sy]) => sx === cx && sy === cy);
+    const bounceAng = (r * Math.PI * 2) + 0.4;
     const e: Enemy = {
       id,
       def,
       x: cx + 0.5 + ox0,
       y: cy + 0.5 + oy0,
-      vx: 0,
-      vy: 0,
+      vx: isSandboxSpawn ? Math.cos(bounceAng) * 2.2 : 0,
+      vy: isSandboxSpawn ? Math.sin(bounceAng) * 2.2 : 0,
       cx,
       cy,
       nx: cx,
@@ -1401,7 +1466,7 @@ export class Game {
       burnDps: 0,
       burnOwner: 0,
       bossPhase: 0,
-      ang: 0,
+      ang: isSandboxSpawn ? bounceAng : 0,
       rem: 0,
       ox: (r - 0.5) * 0.5,
       oy: ((r * 7.31) % 1 - 0.5) * 0.5,
@@ -1417,18 +1482,27 @@ export class Game {
       breathTargetId: 0,
       breathTx: 0,
       breathTy: 0,
+      inSandbox: isSandboxSpawn,
+      sandboxT: isSandboxSpawn ? 0.9 + (r * 0.9) : 0,
+      sandboxIdx: sandboxIdx >= 0 ? sandboxIdx : 0,
+      sandboxVx: isSandboxSpawn ? Math.cos(bounceAng) * 2.4 : 0,
+      sandboxVy: isSandboxSpawn ? Math.sin(bounceAng) * 2.4 : 0,
+      carryingFlag: false,
     };
-    if (def.flying) this.pickNextFlying(e);
-    else this.pickNext(e);
+    if (!isSandboxSpawn) {
+      if (def.flying) this.pickNextFlying(e);
+      else this.pickNext(e);
+    }
     this.enemies.push(e);
     return e;
   }
 
   private pickNextFlying(e: Enemy): void {
-    let bestEx = this.currentMap.exits[0][0];
-    let bestEy = this.currentMap.exits[0][1];
+    const goals = e.carryingFlag ? this.currentMap.spawns : this.currentMap.exits;
+    let bestEx = goals[0][0];
+    let bestEy = goals[0][1];
     let bestD = Infinity;
-    for (const [ex, ey] of this.currentMap.exits) {
+    for (const [ex, ey] of goals) {
       const d = Math.hypot(ex + 0.5 - e.x, ey + 0.5 - e.y);
       if (d < bestD) { bestD = d; bestEx = ex; bestEy = ey; }
     }
@@ -1436,6 +1510,24 @@ export class Game {
     e.ny = bestEy;
     e.rem = bestD;
     e.ang = Math.atan2(bestEy + 0.5 - e.y, bestEx + 0.5 - e.x);
+  }
+
+  private pickNextReturn(e: Enemy): void {
+    const d = this.returnDist[this.idx(e.cx, e.cy)];
+    e.nx = e.cx;
+    e.ny = e.cy;
+    if (d <= 0) return;
+    for (const [dx, dy] of DIRS) {
+      const nx = e.cx + dx;
+      const ny = e.cy + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      if (this.returnDist[this.idx(nx, ny)] === d - 1) {
+        e.nx = nx;
+        e.ny = ny;
+        e.ang = Math.atan2(dy, dx);
+        return;
+      }
+    }
   }
 
   private pickNext(e: Enemy): void {
@@ -1482,10 +1574,37 @@ export class Game {
   }
 
   private leakEnemy(e: Enemy): void {
+    if (this.currentMap.mechanic === 'containment-breach' && this.modelFlag && !e.carryingFlag) {
+      // Capture-the-Flag: reaching the Model Hub grabs the flag if it's still at the Hub!
+      if (this.modelFlag.state === 'hub') {
+        e.carryingFlag = true;
+        this.modelFlag.state = 'carried-enemy';
+        this.modelFlag.carrierId = e.id;
+        this.modelFlag.x = e.x;
+        this.modelFlag.y = e.y;
+        this.emitSound('boss-phase');
+        this.spawnPopup(e.x, e.y - 0.35, 'FLAG STOLEN!', 0xf43f5e, 1.3, -0.7);
+        if (e.def.flying) this.pickNextFlying(e);
+        else this.pickNextReturn(e);
+        return;
+      }
+      // If flag is already carried or dropped elsewhere, agent turns around to escort/intercept!
+      e.carryingFlag = false;
+      if (!e.def.flying) {
+        this.pickNextReturn(e);
+        return;
+      }
+    }
+    if (e.carryingFlag && this.modelFlag && this.modelFlag.carrierId === e.id) {
+      // Flag captured back into a Sandbox -> heavy breach penalty & flag resets to Model Hub!
+      this.resetModelFlagToHub();
+      this.spawnPopup(e.x, e.y - 0.4, 'WEIGHTS EXFILTRATED!', 0xf43f5e, 1.6, -0.7);
+    }
     e.dead = true;
     e.leaked = true;
     this.stats.leaks++;
-    this.lives = Math.max(0, this.lives - e.def.lifeCost);
+    const cost = e.carryingFlag ? Math.max(3, e.def.lifeCost * 2) : e.def.lifeCost;
+    this.lives = Math.max(0, this.lives - cost);
     this.emitSound('leak');
     if (this.lives <= 0) {
       this.over = 'lost';
@@ -1493,11 +1612,60 @@ export class Game {
     }
   }
 
+  private resetModelFlagToHub(): void {
+    if (!this.modelFlag) return;
+    const exits = this.currentMap.exits;
+    this.modelFlag.state = 'hub';
+    this.modelFlag.carrierId = 0;
+    this.modelFlag.x = exits[0][0] + 0.5;
+    this.modelFlag.y = (exits.reduce((s, [, ey]) => s + ey, 0) / Math.max(1, exits.length)) + 0.5;
+  }
+
   private updateEnemies(dt: number): void {
     const enemyCount = this.enemies.length;
     for (let ei = 0; ei < enemyCount; ei++) {
       const e = this.enemies[ei];
       if (e.dead) continue;
+
+      // Sandbox Breach: agents bounce around inside their sandbox chamber (untargetable!) before
+      // breaching a random side (top, right, or bottom) so players cannot predict their exact exit.
+      if (e.inSandbox) {
+        const sp = this.currentMap.spawns[e.sandboxIdx ?? 0] ?? this.currentMap.spawns[0];
+        const minX = Math.max(0.4, sp[0] - 1.2);
+        const maxX = Math.min(this.w - 0.4, sp[0] + 1.8);
+        const minY = Math.max(0.4, sp[1] - 1.2);
+        const maxY = Math.min(this.h - 0.4, sp[1] + 1.8);
+        e.x += (e.sandboxVx ?? 2.0) * dt;
+        e.y += (e.sandboxVy ?? 1.6) * dt;
+        if (e.x < minX) { e.x = minX; e.sandboxVx = Math.abs(e.sandboxVx ?? 2.0); }
+        if (e.x > maxX) { e.x = maxX; e.sandboxVx = -Math.abs(e.sandboxVx ?? 2.0); }
+        if (e.y < minY) { e.y = minY; e.sandboxVy = Math.abs(e.sandboxVy ?? 1.6); }
+        if (e.y > maxY) { e.y = maxY; e.sandboxVy = -Math.abs(e.sandboxVy ?? 1.6); }
+        e.ang = Math.atan2(e.sandboxVy ?? 0, e.sandboxVx ?? 1);
+        e.sandboxT = (e.sandboxT ?? 0) - dt;
+        if (e.sandboxT <= 0) {
+          // Randomly breach one of the 3 sides (top, right, or bottom) of the sandbox chamber
+          const sides: [number, number][] = [
+            [Math.min(this.w - 1, sp[0] + 2), sp[1]],
+            [sp[0] + 1, Math.max(0, sp[1] - 2)],
+            [sp[0] + 1, Math.min(this.h - 1, sp[1] + 2)],
+          ];
+          const validSides = sides.filter(([bx, by]) => !this.blocked[this.idx(bx, by)] && this.dist[this.idx(bx, by)] >= 0);
+          const pick = validSides.length > 0
+            ? validSides[Math.floor(Math.random() * validSides.length)]
+            : [sp[0], sp[1]];
+          e.inSandbox = false;
+          e.cx = pick[0];
+          e.cy = pick[1];
+          e.x = pick[0] + 0.5;
+          e.y = pick[1] + 0.5;
+          if (e.def.flying) this.pickNextFlying(e);
+          else this.pickNext(e);
+          this.spawnParticles(e.x, e.y, 6, 0xf59e0b, 2.5, 2.2);
+          this.spawnPopup(e.x, e.y - 0.3, 'BREACH!', 0xf59e0b, 0.75, -0.7);
+        }
+        continue;
+      }
 
       // Shield regen
       if (e.maxShield > 0 && e.shield < e.maxShield) {
@@ -1602,14 +1770,9 @@ export class Game {
             break;
           }
         }
-        // Intact Containment Walls slow & hold ground agents as they probe and breach the barrier
-        if (!e.def.flying) {
-          for (const cw of this.containmentWalls) {
-            if (!cw.breached && e.x >= cw.x - 0.65 && e.x <= cw.x + 1.05) {
-              containmentMult *= 0.28;
-              break;
-            }
-          }
+        if (e.carryingFlag) {
+          // Carrying the Model Weights Flag slows the carrier slightly so defenders can intercept!
+          containmentMult *= 0.82;
         }
       }
       const dragonBreathMult = (e.breathT ?? 0) > 0 ? 0.38 : ((e.dodgeT ?? 0) > 0 ? 1.35 : 1);
@@ -1646,10 +1809,12 @@ export class Game {
         continue;
       }
 
-      // Ground enemy movement along BFS waypoints
+      // Ground enemy movement along BFS waypoints (toward exits normally, or back to sandboxes if carrying the Flag!)
+      const activeDist = e.carryingFlag ? this.returnDist : this.dist;
+      const pickStep = () => (e.carryingFlag ? this.pickNextReturn(e) : this.pickNext(e));
       let rem = spd * dt;
-      if (e.nx === e.cx && e.ny === e.cy && this.dist[this.idx(e.cx, e.cy)] > 0) {
-        this.pickNext(e);
+      if (e.nx === e.cx && e.ny === e.cy && activeDist[this.idx(e.cx, e.cy)] > 0) {
+        pickStep();
       }
       for (let guard = 0; guard < 4 && rem > 1e-9 && !e.dead; guard++) {
         const tx = e.nx + 0.5;
@@ -1663,10 +1828,11 @@ export class Game {
           rem -= d;
           e.cx = e.nx;
           e.cy = e.ny;
-          if (this.dist[this.idx(e.cx, e.cy)] === 0) {
+          if (activeDist[this.idx(e.cx, e.cy)] === 0) {
             this.leakEnemy(e);
+            if (!e.dead) break;
           } else {
-            this.pickNext(e);
+            pickStep();
             if (e.nx === e.cx && e.ny === e.cy) {
               e.vx = 0;
               e.vy = 0;
@@ -1686,7 +1852,11 @@ export class Game {
         e.vx = 0;
         e.vy = 0;
       }
-      e.rem = this.dist[this.idx(e.nx, e.ny)] + Math.hypot(e.nx + 0.5 - e.x, e.ny + 0.5 - e.y);
+      e.rem = activeDist[this.idx(e.nx, e.ny)] + Math.hypot(e.nx + 0.5 - e.x, e.ny + 0.5 - e.y);
+      if (e.carryingFlag && this.modelFlag && this.modelFlag.carrierId === e.id) {
+        this.modelFlag.x = e.x;
+        this.modelFlag.y = e.y;
+      }
       if (e.submerged && e.revealedT <= 0 && e.rem <= 4.5) e.revealedT = 1.5;
     }
   }
@@ -1888,7 +2058,7 @@ export class Game {
   }
 
   private damageEnemy(e: Enemy, rawDamage: number, owner: number, opts: HitOpts, tower?: Tower): void {
-    if (e.dead) return;
+    if (e.dead || e.inSandbox) return;
     if (
       this.currentMap.mechanic === 'medieval-frenzy' &&
       e.def.flying &&
@@ -1965,9 +2135,17 @@ export class Game {
       this.spawnPopup(e.x, e.y - 0.2, `+${bounty}`, 0xffe066);
       this.spawnParticles(e.x, e.y, 6, hex(e.def.color));
       this.emitSound('kill');
+      if (e.carryingFlag && this.modelFlag && this.modelFlag.carrierId === e.id) {
+        e.carryingFlag = false;
+        this.modelFlag.state = 'dropped';
+        this.modelFlag.carrierId = 0;
+        this.modelFlag.x = e.x;
+        this.modelFlag.y = e.y;
+        this.spawnPopup(e.x, e.y - 0.4, 'FLAG DROPPED!', 0xfacc15, 1.3, -0.7);
+      }
       if (this.currentMap.mechanic === 'containment-breach' && (e.def.id === 'scout' || e.def.id === 'cruiser')) {
-        // Self-Sacrifice: dying probes/exploiters burn their run to drop an Exploit Beacon for the swarm,
-        // blast nearby intact containment walls, and scorch adjacent security defenses.
+        // Self-Sacrifice: dying probes/exploiters burn their run to drop an Exploit Beacon for the swarm
+        // and scorch adjacent security defenses (giving Patch Bots real repair work!).
         const beacon = acquire<ExploitBeacon>(this.exploitBeacons, () => ({
           active: false, x: 0, y: 0, radius: 2.3, ttl: 0, max: 3.6,
         }));
@@ -1975,13 +2153,7 @@ export class Game {
         this.spawnPopup(e.x, e.y - 0.45, 'SACRIFICE!', 0xf59e0b, 1.0, -0.85);
         const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
         Object.assign(ring, { active: true, x: e.x, y: e.y, r: 2.2, ttl: 0.4, max: 0.4, color: 0xf59e0b });
-        // Damage nearby intact Containment Wall
-        for (const cw of this.containmentWalls) {
-          if (!cw.breached && Math.abs(e.x - (cw.x + 0.5)) <= 2.4) {
-            this.damageContainmentWall(cw, e.def.id === 'cruiser' ? 65 : 35);
-          }
-        }
-        // Scorch nearest defense within 1.85 cells (giving Patch Bot / Repair real work!)
+        // Scorch nearest defense within 1.85 cells
         for (const t of this.towers) {
           if (t.hp <= 0) continue;
           if (Math.hypot(t.x + 0.5 - e.x, t.y + 0.5 - e.y) <= 1.85) {
@@ -1990,6 +2162,7 @@ export class Game {
             this.towerVersion++;
             if (wasAlive && t.hp === 0) {
               this.spawnPopup(t.x + 0.5, t.y + 0.2, 'OFFLINE!', 0xff4d5a);
+              this.rebuildBarrierLinks();
             }
           }
         }
@@ -2038,10 +2211,10 @@ export class Game {
         const cd = t.boosted ? baseCd / 1.25 : baseCd;
         t.stableMaxCd = cd;
 
-        // Each player can have at most 1 active healer unit at a time
+        // Each healer tower spawns 1 active unit (on Mars/Keep/Volcano 1 per player; on Sandbox Breach up to 4 total!)
         let existingHealer: Knight | null = null;
         for (const k of this.knights) {
-          if (k.active && k.kind === 'healer' && (k.towerId === t.id || k.owner === t.owner)) {
+          if (k.active && k.kind === 'healer' && (isContainment ? k.towerId === t.id : (k.towerId === t.id || k.owner === t.owner))) {
             existingHealer = k;
             break;
           }
@@ -2057,6 +2230,7 @@ export class Game {
         t.cooldown -= dt;
         if (t.cooldown > 0) continue;
 
+        const flagNeedsRescue = isContainment && this.modelFlag?.state === 'dropped';
         // Check if any damaged defense exists that does not already have a healer assigned
         const claimed = new Set<number>();
         for (const k of this.knights) {
@@ -2074,7 +2248,7 @@ export class Game {
             bestTarget = other;
           }
         }
-        if (bestTarget) {
+        if (bestTarget || flagNeedsRescue) {
           const hk = acquire<Knight>(this.knights, () => ({
             active: false, kind: 'healer', id: 0, owner: 0, towerId: 0, x: 0, y: 0, vx: 0, vy: 0,
             hp: 0, maxHp: 0, damage: 0, attackCd: 0, speed: 0, tier: 0, life: 0,
@@ -2096,8 +2270,9 @@ export class Game {
             speed: hs.speed,
             tier: t.tier,
             life: 999,
-            targetTowerId: bestTarget.id,
+            targetTowerId: bestTarget ? bestTarget.id : 0,
             healRate: hs.healRate,
+            carryingFlag: false,
           });
           t.cooldown = cd;
         } else {
@@ -2182,7 +2357,12 @@ export class Game {
       const interval = 1 / s.fireRate;
 
       // Stasis / Sonar Buoy / Lawn Thumper: radial ground/sea pulse
+      // On Sandbox Breach, Stasis is the Barrier Link Pylon — it ONLY works via laser beams between 2+ linked pylons!
       if (s.slowDuration > 0) {
+        if (isContainment) {
+          t.cooldown = 0;
+          continue;
+        }
         let hit = 0;
         let flushedMole = false;
         const enemyCount = this.enemies.length;
@@ -2937,8 +3117,53 @@ export class Game {
       if (k.kind === 'healer') {
         const home = this.towerById(k.towerId);
         if (!home || home.hp <= 0) {
+          if (k.carryingFlag && this.modelFlag && this.modelFlag.carrierId === k.id) {
+            this.modelFlag.state = 'dropped';
+            this.modelFlag.carrierId = 0;
+          }
           k.active = false;
           continue;
+        }
+        // Sandbox Breach CTF: Patch Bot prioritizes recovering a dropped flag and returning it to the Model Hub!
+        if (this.currentMap.mechanic === 'containment-breach' && this.modelFlag) {
+          const flag = this.modelFlag;
+          if (k.carryingFlag && flag.state === 'carried-patch' && flag.carrierId === k.id) {
+            const hubX = this.currentMap.exits[0][0] + 0.5;
+            const hubY = (this.currentMap.exits.reduce((s, [, ey]) => s + ey, 0) / Math.max(1, this.currentMap.exits.length)) + 0.5;
+            const dHub = Math.hypot(hubX - k.x, hubY - k.y);
+            if (dHub <= 0.75) {
+              k.carryingFlag = false;
+              this.resetModelFlagToHub();
+              this.spawnPopup(hubX, hubY - 0.35, 'FLAG SECURED!', 0x34d399, 1.4, -0.7);
+              this.emitSound('ui-repair');
+            } else {
+              const stepped = this.steerHealerStep(k.x, k.y, hubX, hubY, Math.min(k.speed * dt, dHub));
+              k.x = stepped.nx;
+              k.y = stepped.ny;
+              k.vx = stepped.vx * k.speed;
+              k.vy = stepped.vy * k.speed;
+              flag.x = k.x;
+              flag.y = k.y;
+            }
+            continue;
+          }
+          if (flag.state === 'dropped') {
+            const dFlag = Math.hypot(flag.x - k.x, flag.y - k.y);
+            if (dFlag <= 0.65) {
+              k.carryingFlag = true;
+              flag.state = 'carried-patch';
+              flag.carrierId = k.id;
+              this.spawnPopup(k.x, k.y - 0.35, 'FLAG RECOVERED!', 0x34d399, 1.1, -0.7);
+              this.emitSound('ui-repair');
+            } else {
+              const stepped = this.steerHealerStep(k.x, k.y, flag.x, flag.y, Math.min(k.speed * dt, dFlag));
+              k.x = stepped.nx;
+              k.y = stepped.ny;
+              k.vx = stepped.vx * k.speed;
+              k.vy = stepped.vy * k.speed;
+            }
+            continue;
+          }
         }
         // Each damaged defense can only have 1 healer assigned to it at a time
         const claimed = new Set<number>();
@@ -2990,6 +3215,7 @@ export class Game {
           }
           if (prevHp <= 0 && target.hp > 0) {
             this.spawnPopup(target.x + 0.5, target.y + 0.2, 'ONLINE!', 0x34d399);
+            this.rebuildBarrierLinks();
           }
           if (k.attackCd <= 0) {
             k.attackCd = 0.55;
@@ -3091,21 +3317,6 @@ export class Game {
     }
   }
 
-  private damageContainmentWall(cw: ContainmentWall, dmg: number): void {
-    if (cw.breached || dmg <= 0) return;
-    cw.hp = Math.max(0, cw.hp - dmg);
-    if (cw.hp <= 0) {
-      cw.breached = true;
-      this.emitSound('boss-phase');
-      this.spawnPopup(cw.x + 0.5, 7.5, `${cw.name} BREACHED!`, 0xf43f5e, 1.8, -0.5);
-      for (const gy of cw.gateYs) {
-        this.spawnParticles(cw.x + 0.5, gy + 0.5, 6, cw.color, 2.8, 2.6);
-      }
-      const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
-      Object.assign(ring, { active: true, x: cw.x + 0.5, y: 8, r: 4.5, ttl: 0.65, max: 0.65, color: 0xf43f5e });
-    }
-  }
-
   private updateContainment(dt: number): void {
     if (this.currentMap.mechanic !== 'containment-breach') return;
     for (const eb of this.exploitBeacons) {
@@ -3114,27 +3325,45 @@ export class Game {
       if (eb.ttl <= 0) eb.active = false;
     }
 
-    // Coordinated Swarm Breaching: agents at an intact Containment Wall link up via the covert
-    // Message Board — each additional agent near the wall multiplies the breach DPS!
-    for (const cw of this.containmentWalls) {
-      if (cw.breached) continue;
-      let attackersAtWall = 0;
-      let baseWallDps = 0;
-      for (const e of this.enemies) {
-        if (e.dead || e.def.flying) continue;
-        if (e.x >= cw.x - 0.85 && e.x <= cw.x + 1.15) {
-          attackersAtWall++;
-          const unitDps = e.def.boss ? 26 : e.def.id === 'cruiser' ? 12 : e.def.id === 'frigate' ? 9 : 5;
-          baseWallDps += unitDps;
+    // 1. Barrier Link Pylon walls: slow (never fully stop) & damage any active agent crossing the laser beam!
+    if (this.barrierLinks.length > 0) {
+      const enemyCount = this.enemies.length;
+      for (const link of this.barrierLinks) {
+        const hitOpts: HitOpts = {
+          armorPierce: false,
+          shieldMultiplier: 1,
+          shieldStrip: link.tier >= 2 ? 12 * dt : 0,
+          burnDps: 0,
+          burnDuration: 0,
+        };
+        for (let ei = 0; ei < enemyCount; ei++) {
+          const e = this.enemies[ei];
+          if (e.dead || e.inSandbox) continue;
+          if (lineIntersectsCircle(link.x1, link.y1, link.x2, link.y2, e.x, e.y, 0.42)) {
+            e.slowT = Math.max(e.slowT, 0.65);
+            e.slowF = Math.min(e.slowF, link.slowFactor);
+            this.damageEnemy(e, link.dps * dt, link.owner, hitOpts);
+          }
         }
       }
-      if (attackersAtWall > 0) {
-        // Synergy bonus: 1 agent = 1.0x, 3 agents = 1.7x, 6+ agents = 2.75x (rewards preventing swarm clusters!)
-        const collabMult = 1 + Math.min(1.75, (attackersAtWall - 1) * 0.35);
-        this.damageContainmentWall(cw, baseWallDps * collabMult * dt);
-      } else if (cw.hp < cw.maxHp) {
-        // Slow automated SecOps barrier regeneration when no agents are pressing the wall
-        cw.hp = Math.min(cw.maxHp, cw.hp + 4.5 * dt);
+    }
+
+    // 2. Capture-the-Flag: if the Model Flag is dropped on the floor, any passing agent can pick it up!
+    if (this.modelFlag && this.modelFlag.state === 'dropped') {
+      for (const e of this.enemies) {
+        if (e.dead || e.inSandbox) continue;
+        if (Math.hypot(e.x - this.modelFlag.x, e.y - this.modelFlag.y) <= 0.72) {
+          e.carryingFlag = true;
+          this.modelFlag.state = 'carried-enemy';
+          this.modelFlag.carrierId = e.id;
+          this.modelFlag.x = e.x;
+          this.modelFlag.y = e.y;
+          this.emitSound('enrage');
+          this.spawnPopup(e.x, e.y - 0.35, 'FLAG PICKED UP!', 0xf43f5e, 1.1, -0.7);
+          if (e.def.flying) this.pickNextFlying(e);
+          else this.pickNextReturn(e);
+          break;
+        }
       }
     }
   }

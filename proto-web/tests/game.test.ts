@@ -2073,36 +2073,76 @@ describe('Ironhold Keep (medieval-frenzy) mechanics', () => {
     expect(gArc.enemies.filter(e => !e.dead && e.isSplitChild).length).toBe(2);
   });
 
-  it('Sandbox Breach: 3 Containment Walls slow & take collaborative swarm breach damage, and dying Martyr Probes self-sacrifice into Exploit Beacons', () => {
+  it('Sandbox Breach: Barrier Link Pylons (2+ within 5 squares), untargetable sandbox bounce, Capture-the-Flag, and 4 Patch Bots cap', () => {
     const g = newGame(2);
     const idx = g.data.maps.findIndex(m => m.id === 'sandbox-breach');
     expect(idx).toBeGreaterThanOrEqual(0);
     g.setMap(idx);
-    g.grant(0, 500);
+    g.grant(0, 2000);
 
+    // 1. Up to 4 Patch Bots per game regardless of playerCount (even by 1 player!)
     expect(g.hasDefeatableDefenses()).toBe(true);
-    expect(g.containmentWalls.length).toBe(3);
-    expect(g.tryPlace(0, 'pulse', 8, 4).ok).toBe(true); // mounted on Wall 1 bulkhead
-    expect(g.towers[0].onWall).toBe(true);
-    expect(g.tryPlace(0, 'healer', 10, 4).ok).toBe(true); // SecOps Patch Bot healer
+    expect(g.tryPlace(0, 'healer', 12, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 13, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 14, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 15, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 16, 4)).toMatchObject({ ok: false, reason: 'healer-limit' });
 
+    // 2. Barrier Link Pylon only forms a beam when 2+ are within 5 squares
+    expect(g.tryPlace(0, 'stasis', 12, 6).ok).toBe(true);
+    expect(g.barrierLinks.length).toBe(0);
+    expect(g.tryPlace(0, 'stasis', 12, 10).ok).toBe(true); // 4 squares apart -> linked!
+    expect(g.barrierLinks.length).toBe(1);
+    expect(g.tryPlace(0, 'stasis', 20, 10).ok).toBe(true); // 8 squares away -> no extra link
+    expect(g.barrierLinks.length).toBe(1);
+
+    // 3. Sandbox bounce: freshly spawned agents start inSandbox (untargetable), then breach out
+    expect(g.tryPlace(0, 'pulse', 5, 2).ok).toBe(true);
+    const guard = g.towers[g.towers.length - 1];
     g.launchWave();
+    const firstAgent = g.enemies[0];
+    expect(firstAgent.inSandbox).toBe(true);
+    const startHp = firstAgent.hp;
+    guard.cooldown = 0.01;
+    g.step(1 / 60);
+    expect(firstAgent.hp).toBe(startHp); // untargetable while inside sandbox!
+
+    // Advance until sandbox breach completes
+    run(g, 2.2);
+    expect(firstAgent.inSandbox).toBe(false);
+
+    // 4. Crossing a Barrier Link Pylon beam slows (does not stop) and damages the agent
     g.spawners = [];
-    // Place 3 agents pressing Wall 1 (x = 8) so they collaborate to damage it
-    const a1 = makeEnemy(g, 9981, 'cruiser', 8.0, 7.5, { hp: 500, maxHp: 500, cx: 8, cy: 7, nx: 9, ny: 7, rem: 20 });
-    const a2 = makeEnemy(g, 9982, 'cruiser', 8.1, 7.6, { hp: 500, maxHp: 500, cx: 8, cy: 7, nx: 9, ny: 7, rem: 20 });
-    const a3 = makeEnemy(g, 9983, 'scout', 8.2, 3.5, { hp: 1, maxHp: 50, cx: 8, cy: 3, nx: 9, ny: 3, rem: 10 }); // in gate right above [8,4] -> killed immediately!
-    g.enemies = [a1, a2, a3];
-    g.towers[0].priority = 'close';
-    const wall1 = g.containmentWalls[0];
-    const startWallHp = wall1.hp;
+    const runner = makeEnemy(g, 9985, 'cruiser', 12.5, 8.0, { hp: 500, maxHp: 500, cx: 12, cy: 8, nx: 13, ny: 8 });
+    g.enemies = [runner];
+    run(g, 0.2);
+    expect(runner.slowT).toBeGreaterThan(0);
+    expect(runner.hp).toBeLessThan(500);
 
-    g.towers[0].cooldown = 0.01;
-    run(g, 0.25);
+    // 5. Capture-the-Flag: reaching Model Hub grabs the flag, killing carrier drops it, Patch Bot picks it up & returns it!
+    expect(g.modelFlag?.state).toBe('hub');
+    const thief = makeEnemy(g, 9986, 'scout', 25.5, 7.5, { hp: 100, maxHp: 100, cx: 25, cy: 7, nx: 25, ny: 7 });
+    g.enemies = [thief];
+    run(g, 0.05);
+    expect(thief.carryingFlag).toBe(true);
+    expect(g.modelFlag?.state).toBe('carried-enemy');
 
-    // Martyr Probe died -> self-sacrifice dropped Exploit Beacon, damaged Wall 1, and scorched nearby Guardrail tower
+    // Kill thief right next to a turret -> drops flag & self-sacrifices
+    expect(g.tryPlace(0, 'pulse', 23, 7).ok).toBe(true);
+    const killer = g.towers[g.towers.length - 1];
+    thief.x = 23.5;
+    thief.y = 8.0;
+    thief.hp = 1;
+    killer.cooldown = 0.01;
+    g.step(1 / 60);
+    expect(g.modelFlag?.state).toBe('dropped');
     expect(g.exploitBeacons.some(eb => eb.active)).toBe(true);
-    expect(wall1.hp).toBeLessThan(startWallHp - 35);
-    expect(g.towers[0].hp).toBeLessThan(g.towers[0].maxHp);
+
+    // Keep wave alive so Patch Bot deploys to recover the dropped flag
+    g.enemies = [makeEnemy(g, 9987, 'cruiser', 6.5, 12.5, { hp: 5000, maxHp: 5000, cx: 6, cy: 12, nx: 7, ny: 12 })];
+    g.modelFlag!.x = 13.5;
+    g.modelFlag!.y = 5.0;
+    run(g, 3.0);
+    expect(g.modelFlag?.state === 'carried-patch' || g.modelFlag?.state === 'hub').toBe(true);
   });
 });

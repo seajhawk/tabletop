@@ -2462,34 +2462,40 @@ export class Renderer {
         .fill({ color: 0xfff3b0, alpha: 0.95 });
     }
 
-    // Containment Walls, Exploit Beacons (Self-Sacrifice), and Covert Message-Board Sync Links
+    // Sandbox Breach: Barrier Link Pylon walls, Capture-the-Flag Model Weights Flag, Exploit Beacons, and Message Board Sync Links
     if (gm.currentMap.mechanic === 'containment-breach') {
-      for (const cw of gm.containmentWalls) {
-        const wx = (cw.x + 0.5) * CELL;
-        if (!cw.breached) {
-          const hpFrac = Math.max(0, cw.hp / cw.maxHp);
-          const pulse = 0.55 + 0.25 * Math.sin(gm.time * 6 + cw.id);
-          for (const gy of cw.gateYs) {
-            const y0 = gy * CELL + 2;
-            const y1 = (gy + 1) * CELL - 2;
-            glow.moveTo(wx, y0).lineTo(wx, y1).stroke({ width: 7, color: cw.color, alpha: 0.28 * pulse });
-            g.moveTo(wx, y0).lineTo(wx, y1).stroke({ width: 2.6, color: cw.color, alpha: 0.85 * pulse });
-          }
-          // Vertical integrity bar at top of wall
-          const barW = 24, barH = 4;
-          const bx = wx - barW / 2, by = 6;
-          g.rect(bx, by, barW, barH).fill({ color: 0x06101c, alpha: 0.88 });
-          g.rect(bx, by, barW * hpFrac, barH).fill({ color: hpFrac > 0.5 ? cw.color : hpFrac > 0.25 ? 0xf59e0b : 0xf43f5e, alpha: 0.96 });
-        } else {
-          // Breached warning sparks along open gates
-          const flick = 0.35 + 0.35 * Math.sin(gm.time * 14 + cw.id);
-          for (const gy of cw.gateYs) {
-            g.circle(wx, (gy + 0.5) * CELL, 2.6).fill({ color: 0xf43f5e, alpha: flick });
-          }
-        }
+      // 1. Barrier Link Pylon laser walls between linked pylons (<= 5 cells apart)
+      for (const link of gm.barrierLinks) {
+        const x1 = link.x1 * CELL, y1 = link.y1 * CELL;
+        const x2 = link.x2 * CELL, y2 = link.y2 * CELL;
+        const pulse = 0.65 + 0.30 * Math.sin(gm.time * 9 + link.aId + link.bId);
+        const col = link.tier >= 2 ? 0x67e8f9 : 0x2dd4bf;
+        glow.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 10 + link.tier * 2, color: col, alpha: 0.28 * pulse });
+        g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 3.4 + link.tier * 0.6, color: col, alpha: 0.90 });
+        g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 1.4, color: 0xffffff, alpha: 0.85 * pulse });
       }
 
-      // Exploit Beacons dropped by self-sacrificing agents
+      // 2. Capture-the-Flag: Model Weights Flag (at Hub, carried by enemy, dropped on floor, or carried by Patch Bot)
+      if (gm.modelFlag) {
+        const f = gm.modelFlag;
+        const fx = f.x * CELL, fy = f.y * CELL;
+        const bob = Math.sin(gm.time * 6) * 2.5;
+        const flagCol = f.state === 'carried-enemy' ? 0xf43f5e : f.state === 'carried-patch' ? 0x34d399 : 0xfacc15;
+        if (f.state === 'dropped') {
+          const ringR = 14 + Math.sin(gm.time * 8) * 3;
+          glow.circle(fx, fy, ringR).stroke({ width: 3.5, color: 0xfacc15, alpha: 0.55 });
+          g.circle(fx, fy, ringR).stroke({ width: 1.8, color: 0xfef08a, alpha: 0.92 });
+        } else {
+          glow.circle(fx, fy - 10 + bob, 11).fill({ color: flagCol, alpha: 0.38 });
+        }
+        // Flagpole & waving pennant
+        g.moveTo(fx, fy + 2).lineTo(fx, fy - 20 + bob).stroke({ width: 2.2, color: 0xf8fafc, alpha: 0.95 });
+        g.poly([fx, fy - 20 + bob, fx + 15, fy - 14 + bob, fx, fy - 8 + bob])
+          .fill({ color: flagCol, alpha: 0.96 })
+          .stroke({ width: 1.2, color: 0xffffff, alpha: 0.9 });
+      }
+
+      // 3. Exploit Beacons dropped by self-sacrificing agents
       for (const eb of gm.exploitBeacons) {
         if (!eb.active) continue;
         const bx = eb.x * CELL, by = eb.y * CELL;
@@ -2500,15 +2506,15 @@ export class Renderer {
         g.circle(bx, by, 5).fill({ color: 0xfef08a, alpha: 0.85 * k });
       }
 
-      // Covert Message Board sync lines between nearby agents coordinating a breach
+      // 4. Covert Message Board sync lines between nearby active agents (outside sandboxes)
       const activeEnemies = gm.enemies;
       for (let i = 0; i < activeEnemies.length; i++) {
         const a = activeEnemies[i];
-        if (a.dead) continue;
+        if (a.dead || a.inSandbox) continue;
         let links = 0;
         for (let j = i + 1; j < activeEnemies.length && links < 2; j++) {
           const b = activeEnemies[j];
-          if (b.dead) continue;
+          if (b.dead || b.inSandbox) continue;
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           if (d <= 2.3) {
             links++;

@@ -10,6 +10,7 @@ export interface TargetableEnemy {
   dead: boolean;
   submerged?: boolean;
   revealedT?: number;
+  inSandbox?: boolean;
   def: { flying: boolean };
 }
 
@@ -114,7 +115,7 @@ export function pickTarget<T extends TargetableEnemy>(
   let bestStrength = -Infinity;
 
   for (const e of enemies) {
-    if (e.dead) continue;
+    if (e.dead || e.inSandbox) continue;
     if (e.submerged && (e.revealedT ?? 0) <= 0 && !canDetectSub) continue;
     if (!targetsAir && e.def.flying) continue;
     const dx = e.x - tx;
