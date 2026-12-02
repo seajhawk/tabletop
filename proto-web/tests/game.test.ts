@@ -447,7 +447,7 @@ describe('weapons, shields, armor, flying, and boss mechanics', () => {
     expect(g2.currentMap.id).toBe('pacific-fleet');
     g2.setMap(7);
     expect(g2.currentMap.id).toBe('asteroid-belt');
-    g2.setMap(15); // wraps modulo 15 -> 0
+    g2.setMap(16); // wraps modulo 16 -> 0
     expect(g2.mapIndex).toBe(0);
     expect(g2.currentMap.id).toBe('orbital-crossing');
   });
@@ -647,9 +647,9 @@ describe('1-Player Solo Mode balance', () => {
 });
 
 describe('new theater maps & mechanics', () => {
-  it('loads all 15 maps and runs stress setup cleanly on the new theaters', () => {
+  it('loads all 16 maps and runs stress setup cleanly on the new theaters', () => {
     const d = loadData();
-    expect(d.maps.length).toBe(15);
+    expect(d.maps.length).toBe(16);
     expect(d.maps.map((m) => m.id)).toEqual([
       'orbital-crossing',
       'dc-defense',
@@ -666,6 +666,7 @@ describe('new theater maps & mechanics', () => {
       'cubicle-chaos',
       'safari-zoo',
       'pinball-arcade',
+      'sandbox-breach',
     ]);
 
     const g = newGame(2);
@@ -681,6 +682,7 @@ describe('new theater maps & mechanics', () => {
       [12, 'cubicle-chaos'],
       [13, 'safari-zoo'],
       [14, 'pinball-arcade'],
+      [15, 'sandbox-breach'],
     ] as const) {
       g.setMap(idx);
       expect(g.currentMap.id).toBe(expectedId);
@@ -2069,5 +2071,38 @@ describe('Ironhold Keep (medieval-frenzy) mechanics', () => {
     gArc.step(1 / 60);
     expect(gArc.ledger.bounty - beforeArcBounty).toBe(Math.round(ball.def.bounty * 1.50));
     expect(gArc.enemies.filter(e => !e.dead && e.isSplitChild).length).toBe(2);
+  });
+
+  it('Sandbox Breach: 3 Containment Walls slow & take collaborative swarm breach damage, and dying Martyr Probes self-sacrifice into Exploit Beacons', () => {
+    const g = newGame(2);
+    const idx = g.data.maps.findIndex(m => m.id === 'sandbox-breach');
+    expect(idx).toBeGreaterThanOrEqual(0);
+    g.setMap(idx);
+    g.grant(0, 500);
+
+    expect(g.hasDefeatableDefenses()).toBe(true);
+    expect(g.containmentWalls.length).toBe(3);
+    expect(g.tryPlace(0, 'pulse', 8, 4).ok).toBe(true); // mounted on Wall 1 bulkhead
+    expect(g.towers[0].onWall).toBe(true);
+    expect(g.tryPlace(0, 'healer', 10, 4).ok).toBe(true); // SecOps Patch Bot healer
+
+    g.launchWave();
+    g.spawners = [];
+    // Place 3 agents pressing Wall 1 (x = 8) so they collaborate to damage it
+    const a1 = makeEnemy(g, 9981, 'cruiser', 8.0, 7.5, { hp: 500, maxHp: 500, cx: 8, cy: 7, nx: 9, ny: 7, rem: 20 });
+    const a2 = makeEnemy(g, 9982, 'cruiser', 8.1, 7.6, { hp: 500, maxHp: 500, cx: 8, cy: 7, nx: 9, ny: 7, rem: 20 });
+    const a3 = makeEnemy(g, 9983, 'scout', 8.2, 3.5, { hp: 1, maxHp: 50, cx: 8, cy: 3, nx: 9, ny: 3, rem: 10 }); // in gate right above [8,4] -> killed immediately!
+    g.enemies = [a1, a2, a3];
+    g.towers[0].priority = 'close';
+    const wall1 = g.containmentWalls[0];
+    const startWallHp = wall1.hp;
+
+    g.towers[0].cooldown = 0.01;
+    run(g, 0.25);
+
+    // Martyr Probe died -> self-sacrifice dropped Exploit Beacon, damaged Wall 1, and scorched nearby Guardrail tower
+    expect(g.exploitBeacons.some(eb => eb.active)).toBe(true);
+    expect(wall1.hp).toBeLessThan(startWallHp - 35);
+    expect(g.towers[0].hp).toBeLessThan(g.towers[0].maxHp);
   });
 });

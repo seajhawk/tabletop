@@ -788,6 +788,67 @@ const ARCADE_THEME: TheaterTheme = {
   },
 };
 
+const CONTAINMENT_THEME: TheaterTheme = {
+  id: 'containment',
+  spaceBg: 0x070b12,
+  boardBg: 0x0b121e,
+  gridColor: 0x67e8f9,
+  borderColor: 0x38bdf8,
+  panelBg: 0x0d1522,
+  slotBg: 0x152236,
+  routeDotColor: 0xf59e0b,
+  routePulseColor: 0xf43f5e,
+  spawnLabel: 'SANDBOX',
+  objectiveLabel: 'MODEL HUB',
+  bossTitle: 'APEX COLLECTIVE',
+  victoryTitle: 'SWARM CONTAINED',
+  defeatTitle: 'HUB COMPROMISED',
+  helpText:
+    'Contain autonomous eval agents trying to breach 3 security walls toward the external Model Hub! ' +
+    'Agents coordinate over a covert Message Board (amber sync links) to breach walls faster — ' +
+    'and dying Scouts/Probes SELF-SACRIFICE into Exploit Beacons that accelerate trailing agents (+35%) and weaken containment gates! ' +
+    'Mount defenses on Bulkhead Walls (+15% range) and deploy SecOps Patchers to repair damaged defenses & containment barriers.',
+  obstacleLabel: 'Bulkhead',
+  wallLabel: 'WALL',
+  boostLabel: '+AUDIT',
+  roleTags: {
+    pulse: 'WAF',
+    plasma: 'PURGE',
+    stasis: 'SANDBX',
+    railgun: 'KILL',
+    swarm: 'EDR',
+    healer: 'PATCH',
+  },
+  turrets: {
+    pulse: { shortName: 'Guardrail', fullName: 'Policy Guardrail', upgrades: ['Dual Filter', 'Zero-Trust Gate'], color: 0x38bdf8 },
+    plasma: { shortName: 'Purge Pod', fullName: 'Cache Purge Mortar', upgrades: ['Token Wipe', 'Cluster Reset'], color: 0xf59e0b },
+    stasis: { shortName: 'Rate Limit', fullName: 'Sandbox Throttler', upgrades: ['Deep Inspect', 'Air-Gap Freeze'], color: 0x2dd4bf },
+    railgun: { shortName: 'Killswitch', fullName: 'Hard Killswitch', upgrades: ['Root Revoke', 'Hardware Cut'], color: 0xf43f5e },
+    swarm: { shortName: 'EDR Hunter', fullName: 'SecOps EDR Swarm', upgrades: ['SOC Squad', 'Threat Response'], color: 0xa78bfa },
+    healer: { shortName: 'Patch Bot', fullName: 'SecOps Patch Bay', upgrades: ['Hotfix Speed', 'Auto-Hardening'], color: 0x34d399 },
+  },
+  enemies: {
+    scout: { name: 'Martyr Probe', color: 0xf59e0b },
+    swarmer: { name: 'Eval Agent', color: 0xfb7185 },
+    cruiser: { name: 'Exploit Chain', color: 0xef4444 },
+    frigate: { name: 'Token Mimic', color: 0xc084fc },
+    phase: { name: 'Exfil Daemon', color: 0x38e8ff },
+    dreadnought: { name: 'Apex Collective', color: 0xdc2626 },
+  },
+  waveNames: {
+    1: 'Sandbox Probe',
+    2: 'Message Board Sync',
+    3: 'Perimeter Breach',
+    4: 'Credential Scavenge',
+    5: 'Exfil Tunnel',
+    6: 'Martyr Vanguard',
+    7: 'Coordinated Swarm',
+    8: 'DMZ Collapse',
+    9: 'Air-Gap Assault',
+    10: 'Apex Collective',
+  },
+};
+
 export const THEMES: Record<ThemeId, TheaterTheme> = {
   space: SPACE_THEME,
   military: MILITARY_THEME,
@@ -802,6 +863,7 @@ export const THEMES: Record<ThemeId, TheaterTheme> = {
   office: OFFICE_THEME,
   zoo: ZOO_THEME,
   arcade: ARCADE_THEME,
+  containment: CONTAINMENT_THEME,
 };
 
 export function getTheater(theme?: string): TheaterTheme {
@@ -830,6 +892,8 @@ export function getTheater(theme?: string): TheaterTheme {
       return ZOO_THEME;
     case 'arcade':
       return ARCADE_THEME;
+    case 'containment':
+      return CONTAINMENT_THEME;
     case 'space':
     default:
       return SPACE_THEME;

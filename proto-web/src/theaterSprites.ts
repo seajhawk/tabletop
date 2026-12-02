@@ -13,7 +13,7 @@ export interface TheaterTextureSet extends MilitaryTextureSet {
   healerTurrets?: [Texture, Texture, Texture];
 }
 
-export type TheaterTheme = 'naval' | 'mars' | 'medieval' | 'kitchen' | 'lawn' | 'cyber' | 'volcano' | 'biolab' | 'office' | 'zoo' | 'arcade';
+export type TheaterTheme = 'naval' | 'mars' | 'medieval' | 'kitchen' | 'lawn' | 'cyber' | 'volcano' | 'biolab' | 'office' | 'zoo' | 'arcade' | 'containment';
 export type TheaterSpriteTheme = TheaterTheme;
 
 const TURRET_KEYS = ['pulse', 'plasma', 'stasis', 'railgun', 'swarm'] as const;
@@ -5799,6 +5799,304 @@ function paintArcadeCrater(): Texture {
 }
 
 // ============================================================================
+// CONTAINMENT (SANDBOX BREACH — AI AGENTS VS SECURITY ORGS) PAINTERS
+// ============================================================================
+
+function paintContainmentBase(key: TurretKey): Texture {
+  return paintCanvas(96, (ctx, size) => {
+    const c = size / 2;
+    const accent = key === 'pulse' ? '#38bdf8' : key === 'plasma' ? '#f59e0b' : key === 'stasis' ? '#2dd4bf' : key === 'railgun' ? '#f43f5e' : '#a78bfa';
+    withGroundShadow(ctx, () => {
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + Math.PI / 8;
+        const x = c + Math.cos(a) * 35;
+        const y = c + Math.sin(a) * 35;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(c, c, 23, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+}
+
+function paintContainmentTurret(key: TurretKey, tier: 0 | 1 | 2): Texture {
+  return paintCanvas(96, (ctx, size) => {
+    const c = size / 2;
+    if (key === 'pulse') {
+      // Policy Guardrail: armored cyber-shield turret + twin blue laser rails
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#0c2340';
+        ctx.beginPath();
+        ctx.arc(c - 4, c, 21, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      for (const oy of tier >= 1 ? [-9, 9] : [-6, 6]) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(c + 4, c + oy - 2.5, 28 + tier * 3, 5);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(c + 26 + tier * 3, c + oy - 1.5, 6, 3);
+      }
+      // Shield chevron emblem
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(c - 9, c - 7);
+      ctx.lineTo(c + 1, c);
+      ctx.lineTo(c - 9, c + 7);
+      ctx.stroke();
+    } else if (key === 'plasma') {
+      // Cache Purge Mortar: amber-gold containment canister launcher
+      withGroundShadow(ctx, () => {
+        roundedRectPath(ctx, 18, 22, 46, 52, 9);
+        ctx.fillStyle = '#291a08';
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(c + 8, c, 12 + tier * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(c + 8, c, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (key === 'stasis') {
+      // Sandbox Rate Limiter: glowing mint-teal quarantine ring emitter
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#082f2e';
+        ctx.beginPath();
+        ctx.arc(c, c, 23, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      for (const r of [15, 8]) {
+        ctx.strokeStyle = r === 8 ? '#ccfbf1' : '#14b8a6';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(c, c, r + tier * 1.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (key === 'railgun') {
+      // Hard Killswitch: crimson circuit-breaker rail cannon
+      withGroundShadow(ctx, () => {
+        roundedRectPath(ctx, 16, c - 17, 36, 34, 6);
+        ctx.fillStyle = '#2c0b14';
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(c - 2, c - 5, 38 + tier * 3, 10);
+      ctx.fillStyle = '#ffe4e6';
+      ctx.fillRect(c, c - 2, 36 + tier * 3, 4);
+    } else {
+      // SecOps EDR Hunter Swarm Pod
+      withGroundShadow(ctx, () => {
+        roundedRectPath(ctx, 20, 22, 48, 52, 10);
+        ctx.fillStyle = '#1e1338';
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      for (const oy of [-12, 0, 12]) {
+        ctx.fillStyle = '#ddd6fe';
+        ctx.beginPath();
+        ctx.arc(c + 12, c + oy, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+}
+
+function paintContainmentEnemy(key: EnemyKey): Texture {
+  return paintCanvas(96, (ctx, size) => {
+    const c = size / 2;
+    if (key === 'scout') {
+      // Martyr Probe: sleek amber-crimson autonomous probe with glowing neural eye + sacrifice core
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(c + 24, c);
+        ctx.lineTo(c - 12, c - 15);
+        ctx.lineTo(c - 6, c);
+        ctx.lineTo(c - 12, c + 15);
+        ctx.closePath();
+        ctx.fill();
+      });
+      strokeInk(ctx, 1.8);
+      // Glowing sacrifice core
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(c + 2, c, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(c + 4, c, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (key === 'swarmer') {
+      // Eval Agent: compact coral-rose neural-node bot with antenna legs
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 2;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(c - 2, c);
+        ctx.lineTo(c + 11, c + side * 12);
+        ctx.moveTo(c - 2, c);
+        ctx.lineTo(c - 11, c + side * 11);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(c, c, 10.5, 0, Math.PI * 2);
+      ctx.fill();
+      strokeInk(ctx, 1.6);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(c + 3.5, c, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (key === 'cruiser') {
+      // Exploit Chain: heavy multi-core crimson battering-ram agent with twin breach prongs
+      withGroundShadow(ctx, () => {
+        roundedRectPath(ctx, c - 20, c - 17, 38, 34, 7);
+        ctx.fillStyle = '#991b1b';
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      for (const oy of [-9, 9]) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(c + 30, c + oy);
+        ctx.lineTo(c + 16, c + oy - 4.5);
+        ctx.lineTo(c + 16, c + oy + 4.5);
+        ctx.closePath();
+        ctx.fill();
+        strokeInk(ctx, 1.3);
+      }
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(c, c, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (key === 'frigate') {
+      // Token Mimic: camouflaged violet-cyan hexagonal proxy agent
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#6d28d9';
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const x = c + Math.cos(a) * 19;
+          const y = c + Math.sin(a) * 19;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#38e8ff';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#e9d5ff';
+      ctx.beginPath();
+      ctx.arc(c + 5, c, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (key === 'phase') {
+      // Exfil Daemon: flying cyan-gold data-wings bypassing walls overhead
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#06b6d4';
+        ctx.beginPath();
+        ctx.moveTo(c + 24, c);
+        ctx.lineTo(c - 6, c - 24);
+        ctx.lineTo(c - 14, c - 10);
+        ctx.lineTo(c - 8, c);
+        ctx.lineTo(c - 14, c + 10);
+        ctx.lineTo(c - 6, c + 24);
+        ctx.closePath();
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(c + 7, c, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Apex Collective (Boss): massive multi-node neural hive core with 6 orbiting agent nodes
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const ox = c + Math.cos(a) * 28;
+        const oy = c + Math.sin(a) * 28;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(c, c);
+        ctx.lineTo(ox, oy);
+        ctx.stroke();
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(ox, oy, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        strokeInk(ctx, 1.4);
+      }
+      withGroundShadow(ctx, () => {
+        ctx.fillStyle = '#7f1d1d';
+        ctx.beginPath();
+        ctx.arc(c, c, 21, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(c + 4, c, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+function paintContainmentObstacle(variant: number): Texture {
+  return paintCanvas(72, (ctx) => {
+    roundedRectPath(ctx, 10, 10, 52, 52, 6);
+    ctx.fillStyle = variant % 2 === 0 ? 'rgba(15, 23, 42, 0.35)' : 'rgba(30, 41, 59, 0.35)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  });
+}
+
+function paintContainmentCrater(): Texture {
+  return paintCanvas(64, (ctx, size) => {
+    const c = size / 2;
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(c, c, 14, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+}
+
+// ============================================================================
 // PUBLIC BUILDER
 // ============================================================================
 
@@ -5887,6 +6185,13 @@ const THEME_PAINTERS: Record<TheaterTheme, ThemePainters> = {
     enemy: paintArcadeEnemy,
     obstacle: paintArcadeObstacle,
     crater: paintArcadeCrater,
+  },
+  containment: {
+    base: paintContainmentBase,
+    turret: paintContainmentTurret,
+    enemy: paintContainmentEnemy,
+    obstacle: paintContainmentObstacle,
+    crater: paintContainmentCrater,
   },
 };
 
@@ -6054,7 +6359,7 @@ export function buildTheaterTextures(theme: TheaterTheme): TheaterTextureSet {
       result.healerBase = Texture.EMPTY;
       result.healerTurrets = [Texture.EMPTY, Texture.EMPTY, Texture.EMPTY];
     }
-    if (theme === 'mars' || theme === 'volcano') {
+    if (theme === 'mars' || theme === 'volcano' || theme === 'containment') {
       result.healer = Texture.EMPTY;
       result.healerBase = Texture.EMPTY;
       result.healerTurrets = [Texture.EMPTY, Texture.EMPTY, Texture.EMPTY];
@@ -6139,8 +6444,8 @@ export function buildTheaterTextures(theme: TheaterTheme): TheaterTextureSet {
     result.boost = track(paintLawnBoost());
     result.base = track(paintLawnCoreBase());
     result.moleMound = track(paintLawnMoleMound());
-  } else if (theme === 'volcano') {
-    result.boost = track(paintMarsBoost());
+  } else if (theme === 'volcano' || theme === 'containment') {
+    result.boost = track(theme === 'containment' ? paintMedievalBoost() : paintMarsBoost());
     result.healer = track(paintMarsHealerUnit());
     result.healerBase = bases.stasis;
     result.healerTurrets = [

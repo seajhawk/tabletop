@@ -288,7 +288,7 @@ export class Renderer {
   private toastLayer = new Container();
 
   private milTex: MilitaryTextureSet;
-  private theaterTex: Record<'naval' | 'mars' | 'medieval' | 'kitchen' | 'lawn' | 'cyber' | 'volcano' | 'biolab' | 'office' | 'zoo' | 'arcade', TheaterTextureSet>;
+  private theaterTex: Record<'naval' | 'mars' | 'medieval' | 'kitchen' | 'lawn' | 'cyber' | 'volcano' | 'biolab' | 'office' | 'zoo' | 'arcade' | 'containment', TheaterTextureSet>;
   private craters: { sprite: Sprite; ttl: number; max: number }[] = [];
   private mineSprites: Sprite[] = [];
   private milTowers: { container: Container; base: Sprite; head: Sprite; badge: Graphics }[] = [];
@@ -380,6 +380,7 @@ export class Renderer {
       office: buildTheaterTextures('office'),
       zoo: buildTheaterTextures('zoo'),
       arcade: buildTheaterTextures('arcade'),
+      containment: buildTheaterTextures('containment'),
     };
     this.lastLives = game.lives;
     this.routePulseG.blendMode = 'add';
@@ -569,7 +570,8 @@ export class Renderer {
       themeId === 'biolab' ||
       themeId === 'office' ||
       themeId === 'zoo' ||
-      themeId === 'arcade'
+      themeId === 'arcade' ||
+      themeId === 'containment'
     ) {
       return this.theaterTex[themeId];
     }
@@ -2458,6 +2460,65 @@ export class Renderer {
       g.poly(pts).fill({ color: 0x4a2c1d, alpha: 0.98 }).stroke({ width: 1.4, color: 0xff8c42, alpha: 0.95 });
       g.circle(mx + Math.cos(ang) * rCore * 0.45, my + Math.sin(ang) * rCore * 0.45, rCore * 0.45)
         .fill({ color: 0xfff3b0, alpha: 0.95 });
+    }
+
+    // Containment Walls, Exploit Beacons (Self-Sacrifice), and Covert Message-Board Sync Links
+    if (gm.currentMap.mechanic === 'containment-breach') {
+      for (const cw of gm.containmentWalls) {
+        const wx = (cw.x + 0.5) * CELL;
+        if (!cw.breached) {
+          const hpFrac = Math.max(0, cw.hp / cw.maxHp);
+          const pulse = 0.55 + 0.25 * Math.sin(gm.time * 6 + cw.id);
+          for (const gy of cw.gateYs) {
+            const y0 = gy * CELL + 2;
+            const y1 = (gy + 1) * CELL - 2;
+            glow.moveTo(wx, y0).lineTo(wx, y1).stroke({ width: 7, color: cw.color, alpha: 0.28 * pulse });
+            g.moveTo(wx, y0).lineTo(wx, y1).stroke({ width: 2.6, color: cw.color, alpha: 0.85 * pulse });
+          }
+          // Vertical integrity bar at top of wall
+          const barW = 24, barH = 4;
+          const bx = wx - barW / 2, by = 6;
+          g.rect(bx, by, barW, barH).fill({ color: 0x06101c, alpha: 0.88 });
+          g.rect(bx, by, barW * hpFrac, barH).fill({ color: hpFrac > 0.5 ? cw.color : hpFrac > 0.25 ? 0xf59e0b : 0xf43f5e, alpha: 0.96 });
+        } else {
+          // Breached warning sparks along open gates
+          const flick = 0.35 + 0.35 * Math.sin(gm.time * 14 + cw.id);
+          for (const gy of cw.gateYs) {
+            g.circle(wx, (gy + 0.5) * CELL, 2.6).fill({ color: 0xf43f5e, alpha: flick });
+          }
+        }
+      }
+
+      // Exploit Beacons dropped by self-sacrificing agents
+      for (const eb of gm.exploitBeacons) {
+        if (!eb.active) continue;
+        const bx = eb.x * CELL, by = eb.y * CELL;
+        const k = Math.max(0, eb.ttl / eb.max);
+        const rad = eb.radius * CELL;
+        glow.circle(bx, by, rad).fill({ color: 0xf59e0b, alpha: 0.10 * k });
+        g.circle(bx, by, rad).stroke({ width: 1.8, color: 0xf59e0b, alpha: 0.55 * k });
+        g.circle(bx, by, 5).fill({ color: 0xfef08a, alpha: 0.85 * k });
+      }
+
+      // Covert Message Board sync lines between nearby agents coordinating a breach
+      const activeEnemies = gm.enemies;
+      for (let i = 0; i < activeEnemies.length; i++) {
+        const a = activeEnemies[i];
+        if (a.dead) continue;
+        let links = 0;
+        for (let j = i + 1; j < activeEnemies.length && links < 2; j++) {
+          const b = activeEnemies[j];
+          if (b.dead) continue;
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (d <= 2.3) {
+            links++;
+            const ax = (a.x + a.ox) * CELL, ay = (a.y + a.oy) * CELL;
+            const bx = (b.x + b.ox) * CELL, by = (b.y + b.oy) * CELL;
+            glow.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 3, color: 0xf59e0b, alpha: 0.25 });
+            g.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 1.2, color: 0xfde68a, alpha: 0.65 });
+          }
+        }
+      }
     }
 
     // Turret durability bars, damage smoke/sparks, and offline repair indicator

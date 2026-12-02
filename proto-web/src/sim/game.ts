@@ -232,6 +232,26 @@ export interface FireZone {
   towerId: number;
 }
 
+export interface ContainmentWall {
+  id: number;
+  name: string;
+  x: number;
+  hp: number;
+  maxHp: number;
+  breached: boolean;
+  color: number;
+  gateYs: number[];
+}
+
+export interface ExploitBeacon {
+  active: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  ttl: number;
+  max: number;
+}
+
 export interface Beam {
   active: boolean;
   kind: 'pulse' | 'rail' | 'overcharge';
@@ -341,6 +361,8 @@ export class Game {
   mines: SeaMine[] = [];
   knights: Knight[] = [];
   fireZones: FireZone[] = [];
+  containmentWalls: ContainmentWall[] = [];
+  exploitBeacons: ExploitBeacon[] = [];
   beams: Beam[] = [];
   rings: Ring[] = [];
   particles: Particle[] = [];
@@ -592,6 +614,14 @@ export class Game {
     for (const mine of this.mines) mine.active = false;
     for (const k of this.knights) k.active = false;
     for (const fz of this.fireZones) fz.active = false;
+    for (const eb of this.exploitBeacons) eb.active = false;
+    this.containmentWalls = m.mechanic === 'containment-breach'
+      ? [
+          { id: 1, name: 'SANDBOX PERIMETER', x: 8, hp: 360, maxHp: 360, breached: false, color: 0xf59e0b, gateYs: [2, 3, 7, 8, 12, 13] },
+          { id: 2, name: 'DMZ FIREWALL', x: 15, hp: 460, maxHp: 460, breached: false, color: 0x38bdf8, gateYs: [2, 3, 7, 8, 12, 13] },
+          { id: 3, name: 'AIR-GAP VAULT', x: 21, hp: 580, maxHp: 580, breached: false, color: 0x34d399, gateYs: [2, 3, 7, 8, 12, 13] },
+        ]
+      : [];
     for (const b of this.beams) b.active = false;
     for (const r of this.rings) r.active = false;
     for (const pt of this.particles) pt.active = false;
@@ -696,7 +726,7 @@ export class Game {
 
   hasDefeatableDefenses(): boolean {
     const m = this.currentMap.mechanic;
-    return m === 'mars-storms' || m === 'medieval-frenzy' || m === 'volcano-lava-geyser';
+    return m === 'mars-storms' || m === 'medieval-frenzy' || m === 'volcano-lava-geyser' || m === 'containment-breach';
   }
 
   playerHasHealer(owner: number): boolean {
@@ -1065,6 +1095,7 @@ export class Game {
   private clearBattlefieldFxAndTroops(): void {
     for (const k of this.knights) k.active = false;
     for (const fz of this.fireZones) fz.active = false;
+    for (const eb of this.exploitBeacons) eb.active = false;
     for (const p of this.projectiles) p.active = false;
     for (const b of this.beams) b.active = false;
     for (const r of this.rings) r.active = false;
@@ -1299,6 +1330,7 @@ export class Game {
     this.updateMines(dt);
     this.updateKnights(dt);
     this.updateFireZones(dt);
+    this.updateContainment(dt);
     this.updateMeteors(dt);
     this.updateEffects(dt);
     this.compactEnemies();
@@ -1561,8 +1593,27 @@ export class Game {
                 : this.currentMap.mechanic === 'arcade-multiball-combo' && this.multiballActive
                   ? 1.20
                   : 1;
+      let containmentMult = 1;
+      if (this.currentMap.mechanic === 'containment-breach') {
+        // Exploit Beacons left by self-sacrificing agents accelerate trailing swarm (+35%)
+        for (const eb of this.exploitBeacons) {
+          if (eb.active && Math.hypot(e.x - eb.x, e.y - eb.y) <= eb.radius) {
+            containmentMult *= 1.35;
+            break;
+          }
+        }
+        // Intact Containment Walls slow & hold ground agents as they probe and breach the barrier
+        if (!e.def.flying) {
+          for (const cw of this.containmentWalls) {
+            if (!cw.breached && e.x >= cw.x - 0.65 && e.x <= cw.x + 1.05) {
+              containmentMult *= 0.28;
+              break;
+            }
+          }
+        }
+      }
       const dragonBreathMult = (e.breathT ?? 0) > 0 ? 0.38 : ((e.dodgeT ?? 0) > 0 ? 1.35 : 1);
-      const spd = e.def.speed * speedMult * enragedMult * rushMult * dragonBreathMult * (e.slowT > 0 ? e.slowF : 1);
+      const spd = e.def.speed * speedMult * enragedMult * rushMult * containmentMult * dragonBreathMult * (e.slowT > 0 ? e.slowF : 1);
       if (e.slowT > 0) {
         e.slowT -= dt;
         if (e.slowT <= 0) { e.slowT = 0; e.slowF = 1; }
@@ -1914,6 +1965,35 @@ export class Game {
       this.spawnPopup(e.x, e.y - 0.2, `+${bounty}`, 0xffe066);
       this.spawnParticles(e.x, e.y, 6, hex(e.def.color));
       this.emitSound('kill');
+      if (this.currentMap.mechanic === 'containment-breach' && (e.def.id === 'scout' || e.def.id === 'cruiser')) {
+        // Self-Sacrifice: dying probes/exploiters burn their run to drop an Exploit Beacon for the swarm,
+        // blast nearby intact containment walls, and scorch adjacent security defenses.
+        const beacon = acquire<ExploitBeacon>(this.exploitBeacons, () => ({
+          active: false, x: 0, y: 0, radius: 2.3, ttl: 0, max: 3.6,
+        }));
+        Object.assign(beacon, { active: true, x: e.x, y: e.y, radius: 2.3, ttl: 3.6, max: 3.6 });
+        this.spawnPopup(e.x, e.y - 0.45, 'SACRIFICE!', 0xf59e0b, 1.0, -0.85);
+        const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
+        Object.assign(ring, { active: true, x: e.x, y: e.y, r: 2.2, ttl: 0.4, max: 0.4, color: 0xf59e0b });
+        // Damage nearby intact Containment Wall
+        for (const cw of this.containmentWalls) {
+          if (!cw.breached && Math.abs(e.x - (cw.x + 0.5)) <= 2.4) {
+            this.damageContainmentWall(cw, e.def.id === 'cruiser' ? 65 : 35);
+          }
+        }
+        // Scorch nearest defense within 1.85 cells (giving Patch Bot / Repair real work!)
+        for (const t of this.towers) {
+          if (t.hp <= 0) continue;
+          if (Math.hypot(t.x + 0.5 - e.x, t.y + 0.5 - e.y) <= 1.85) {
+            const wasAlive = t.hp > 0;
+            t.hp = Math.max(0, t.hp - (e.def.id === 'cruiser' ? 24 : 14));
+            this.towerVersion++;
+            if (wasAlive && t.hp === 0) {
+              this.spawnPopup(t.x + 0.5, t.y + 0.2, 'OFFLINE!', 0xff4d5a);
+            }
+          }
+        }
+      }
       if (
         (this.currentMap.mechanic === 'lawn-split-burrow' ||
           this.currentMap.mechanic === 'biolab-mutate-regen' ||
@@ -1948,10 +2028,11 @@ export class Game {
     const isKitchen = this.currentMap.mechanic === 'kitchen-rush';
     const isCyber = this.currentMap.mechanic === 'cyber-emp-chain';
     const isVolcano = this.currentMap.mechanic === 'volcano-lava-geyser';
+    const isContainment = this.currentMap.mechanic === 'containment-breach';
     for (const t of this.towers) {
       if (t.hp <= 0) continue;
       if (isCyber && this.empActive && !t.boosted) continue;
-      if ((isMedieval || isMars || isVolcano) && t.def.id === 'healer') {
+      if ((isMedieval || isMars || isVolcano || isContainment) && t.def.id === 'healer') {
         const hs = this.healerStats(t);
         const baseCd = t.tier === 0 ? 2.4 : t.tier === 1 ? 1.8 : 1.3;
         const cd = t.boosted ? baseCd / 1.25 : baseCd;
@@ -3006,6 +3087,54 @@ export class Game {
         const counterDmg = enemy.def.boss ? 28 : enemy.def.id === 'cruiser' ? 18 : 11;
         k.hp = Math.max(0, k.hp - counterDmg);
         if (k.hp <= 0) k.active = false;
+      }
+    }
+  }
+
+  private damageContainmentWall(cw: ContainmentWall, dmg: number): void {
+    if (cw.breached || dmg <= 0) return;
+    cw.hp = Math.max(0, cw.hp - dmg);
+    if (cw.hp <= 0) {
+      cw.breached = true;
+      this.emitSound('boss-phase');
+      this.spawnPopup(cw.x + 0.5, 7.5, `${cw.name} BREACHED!`, 0xf43f5e, 1.8, -0.5);
+      for (const gy of cw.gateYs) {
+        this.spawnParticles(cw.x + 0.5, gy + 0.5, 6, cw.color, 2.8, 2.6);
+      }
+      const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
+      Object.assign(ring, { active: true, x: cw.x + 0.5, y: 8, r: 4.5, ttl: 0.65, max: 0.65, color: 0xf43f5e });
+    }
+  }
+
+  private updateContainment(dt: number): void {
+    if (this.currentMap.mechanic !== 'containment-breach') return;
+    for (const eb of this.exploitBeacons) {
+      if (!eb.active) continue;
+      eb.ttl -= dt;
+      if (eb.ttl <= 0) eb.active = false;
+    }
+
+    // Coordinated Swarm Breaching: agents at an intact Containment Wall link up via the covert
+    // Message Board — each additional agent near the wall multiplies the breach DPS!
+    for (const cw of this.containmentWalls) {
+      if (cw.breached) continue;
+      let attackersAtWall = 0;
+      let baseWallDps = 0;
+      for (const e of this.enemies) {
+        if (e.dead || e.def.flying) continue;
+        if (e.x >= cw.x - 0.85 && e.x <= cw.x + 1.15) {
+          attackersAtWall++;
+          const unitDps = e.def.boss ? 26 : e.def.id === 'cruiser' ? 12 : e.def.id === 'frigate' ? 9 : 5;
+          baseWallDps += unitDps;
+        }
+      }
+      if (attackersAtWall > 0) {
+        // Synergy bonus: 1 agent = 1.0x, 3 agents = 1.7x, 6+ agents = 2.75x (rewards preventing swarm clusters!)
+        const collabMult = 1 + Math.min(1.75, (attackersAtWall - 1) * 0.35);
+        this.damageContainmentWall(cw, baseWallDps * collabMult * dt);
+      } else if (cw.hp < cw.maxHp) {
+        // Slow automated SecOps barrier regeneration when no agents are pressing the wall
+        cw.hp = Math.min(cw.maxHp, cw.hp + 4.5 * dt);
       }
     }
   }

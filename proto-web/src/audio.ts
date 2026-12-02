@@ -167,7 +167,7 @@ export class SoundEngine {
       this.synthesizeMilitary(ev);
     } else if (this.theme === 'naval') {
       this.synthesizeNaval(ev);
-    } else if (this.theme === 'mars' || this.theme === 'volcano') {
+    } else if (this.theme === 'mars' || this.theme === 'volcano' || this.theme === 'containment') {
       this.synthesizeMars(ev);
     } else if (this.theme === 'medieval') {
       this.synthesizeMedieval(ev);
