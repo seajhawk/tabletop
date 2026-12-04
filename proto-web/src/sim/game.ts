@@ -250,6 +250,8 @@ export interface BarrierLink {
   dps: number;
   tier: number;
   owner: number;
+  downTimer: number;
+  maxDown: number;
 }
 
 export interface ModelFlag {
@@ -350,6 +352,36 @@ function turnToward(cur: number, target: number, maxDelta: number): number {
   return cur + Math.sign(diff) * maxDelta;
 }
 
+function pointToSegmentDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  if (len2 <= 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function segmentsIntersect(
+  x1: number, y1: number, x2: number, y2: number,
+  x3: number, y3: number, x4: number, y4: number,
+): boolean {
+  const cross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const d1 = cross(x3, y3, x4, y4, x1, y1);
+  const d2 = cross(x3, y3, x4, y4, x2, y2);
+  const d3 = cross(x1, y1, x2, y2, x3, y3);
+  const d4 = cross(x1, y1, x2, y2, x4, y4);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  const onSeg = (ax: number, ay: number, bx: number, by: number, px: number, py: number) =>
+    px >= Math.min(ax, bx) - 1e-6 && px <= Math.max(ax, bx) + 1e-6 &&
+    py >= Math.min(ay, by) - 1e-6 && py <= Math.max(ay, by) + 1e-6;
+  if (Math.abs(d1) <= 1e-6 && onSeg(x3, y3, x4, y4, x1, y1)) return true;
+  if (Math.abs(d2) <= 1e-6 && onSeg(x3, y3, x4, y4, x2, y2)) return true;
+  if (Math.abs(d3) <= 1e-6 && onSeg(x1, y1, x2, y2, x3, y3)) return true;
+  if (Math.abs(d4) <= 1e-6 && onSeg(x1, y1, x2, y2, x4, y4)) return true;
+  return false;
+}
+
 export class Game {
   w: number;
   h: number;
@@ -387,6 +419,9 @@ export class Game {
   meteors: Meteor[] = [];
   dist: Int16Array;
   returnDist: Int16Array;
+  flagDist: Int16Array;
+  private lastFlagCell = -1;
+  private lastFlagPathVer = -1;
   private queue: Int32Array;
   paused = true;
   over: 'won' | 'lost' | null = null;
@@ -451,6 +486,7 @@ export class Game {
     this.towerAt = new Array(n).fill(null);
     this.dist = new Int16Array(n);
     this.returnDist = new Int16Array(n);
+    this.flagDist = new Int16Array(n);
     this.queue = new Int32Array(n);
     this.reset(playerCount, 0);
   }
@@ -607,6 +643,7 @@ export class Game {
       this.towerAt = new Array(n).fill(null);
       this.dist = new Int16Array(n);
       this.returnDist = new Int16Array(n);
+      this.flagDist = new Int16Array(n);
       this.queue = new Int32Array(n);
     } else {
       this.asteroid.fill(0);
@@ -703,6 +740,10 @@ export class Game {
   }
 
   private rebuildBarrierLinks(): void {
+    const prevDown = new Map<string, { downTimer: number; maxDown: number }>();
+    for (const l of this.barrierLinks) {
+      if (l.downTimer > 0) prevDown.set(`${l.aId}-${l.bId}`, { downTimer: l.downTimer, maxDown: l.maxDown });
+    }
     this.barrierLinks = [];
     if (this.currentMap.mechanic !== 'containment-breach') return;
     const pylons = this.towers.filter(t => t.def.id === 'stasis' && t.hp > 0);
@@ -716,6 +757,7 @@ export class Game {
           const sa = this.towerStats(a);
           const sb = this.towerStats(b);
           const tier = Math.max(a.tier, b.tier);
+          const saved = prevDown.get(`${a.id}-${b.id}`) ?? prevDown.get(`${b.id}-${a.id}`);
           this.barrierLinks.push({
             aId: a.id,
             bId: b.id,
@@ -727,10 +769,57 @@ export class Game {
             dps: 14 + tier * 10,
             tier,
             owner: a.owner,
+            downTimer: saved?.downTimer ?? 0,
+            maxDown: saved?.maxDown ?? 4.5,
           });
         }
       }
     }
+  }
+
+  private findBlockingBarrier(x1: number, y1: number, x2: number, y2: number, clearance = 0.24): BarrierLink | null {
+    if (this.currentMap.mechanic !== 'containment-breach' || this.barrierLinks.length === 0) return null;
+    for (const link of this.barrierLinks) {
+      if (link.downTimer > 0) continue;
+      if (segmentsIntersect(x1, y1, x2, y2, link.x1, link.y1, link.x2, link.y2)) return link;
+      const d2 = pointToSegmentDist(x2, y2, link.x1, link.y1, link.x2, link.y2);
+      if (d2 < clearance) {
+        const d1 = pointToSegmentDist(x1, y1, link.x1, link.y1, link.x2, link.y2);
+        if (d2 < d1 - 1e-6) return link;
+      }
+    }
+    return null;
+  }
+
+  private breachBarrierWithSacrifice(e: Enemy, link: BarrierLink): void {
+    const downDur = 4.5;
+    link.downTimer = Math.max(link.downTimer, downDur);
+    link.maxDown = downDur;
+    e.hp = 0;
+    e.dead = true;
+    const mx = (link.x1 + link.x2) / 2;
+    const my = (link.y1 + link.y2) / 2;
+    const beacon = acquire<ExploitBeacon>(this.exploitBeacons, () => ({
+      active: false, x: 0, y: 0, radius: 2.3, ttl: 0, max: 3.6,
+    }));
+    Object.assign(beacon, { active: true, x: e.x, y: e.y, radius: 2.3, ttl: 3.6, max: 3.6 });
+    const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
+    Object.assign(ring, { active: true, x: e.x, y: e.y, r: 2.0, ttl: 0.45, max: 0.45, color: 0xf59e0b });
+    this.spawnParticles(e.x, e.y, 10, 0xf59e0b, 3.0, 2.8);
+    this.spawnParticles(mx, my, 8, 0x2dd4bf, 2.6, 2.4);
+    this.spawnPopup(mx, my - 0.35, 'WALL BREACHED!', 0xf59e0b, 1.25, -0.75);
+    this.emitSound('boss-phase');
+  }
+
+  private ensureFlagDist(): void {
+    if (this.currentMap.mechanic !== 'containment-breach' || !this.modelFlag || this.modelFlag.state === 'hub') return;
+    const fx = Math.max(0, Math.min(this.w - 1, Math.floor(this.modelFlag.x)));
+    const fy = Math.max(0, Math.min(this.h - 1, Math.floor(this.modelFlag.y)));
+    const cell = this.idx(fx, fy);
+    if (cell === this.lastFlagCell && this.pathVersion === this.lastFlagPathVer) return;
+    this.lastFlagCell = cell;
+    this.lastFlagPathVer = this.pathVersion;
+    computeDist(this.w, this.h, this.blocked, [[fx, fy]], this.flagDist, this.queue);
   }
 
   totalCredits(): number { return this.credits.reduce((a, b) => a + b, 0); }
@@ -1502,6 +1591,15 @@ export class Game {
   }
 
   private pickNextFlying(e: Enemy): void {
+    if (this.currentMap.mechanic === 'containment-breach' && this.modelFlag && !e.carryingFlag && this.modelFlag.state !== 'hub') {
+      const fx = Math.max(0, Math.min(this.w - 1, Math.floor(this.modelFlag.x)));
+      const fy = Math.max(0, Math.min(this.h - 1, Math.floor(this.modelFlag.y)));
+      e.nx = fx;
+      e.ny = fy;
+      e.rem = Math.hypot(this.modelFlag.x - e.x, this.modelFlag.y - e.y);
+      e.ang = Math.atan2(this.modelFlag.y - e.y, this.modelFlag.x - e.x);
+      return;
+    }
     const goals = e.carryingFlag ? this.currentMap.spawns : this.currentMap.exits;
     let bestEx = goals[0][0];
     let bestEy = goals[0][1];
@@ -1514,6 +1612,25 @@ export class Game {
     e.ny = bestEy;
     e.rem = bestD;
     e.ang = Math.atan2(bestEy + 0.5 - e.y, bestEx + 0.5 - e.x);
+  }
+
+  private pickNextFlag(e: Enemy): void {
+    this.ensureFlagDist();
+    const d = this.flagDist[this.idx(e.cx, e.cy)];
+    e.nx = e.cx;
+    e.ny = e.cy;
+    if (d <= 0) return;
+    for (const [dx, dy] of DIRS) {
+      const nx = e.cx + dx;
+      const ny = e.cy + dy;
+      if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+      if (this.flagDist[this.idx(nx, ny)] === d - 1) {
+        e.nx = nx;
+        e.ny = ny;
+        e.ang = Math.atan2(dy, dx);
+        return;
+      }
+    }
   }
 
   private pickNextReturn(e: Enemy): void {
@@ -1578,36 +1695,41 @@ export class Game {
   }
 
   private leakEnemy(e: Enemy): void {
-    if (this.currentMap.mechanic === 'containment-breach' && this.modelFlag && !e.carryingFlag) {
-      // Capture-the-Flag: reaching the Model Hub grabs the flag if it's still at the Hub!
-      if (this.modelFlag.state === 'hub') {
-        e.carryingFlag = true;
-        this.modelFlag.state = 'carried-enemy';
-        this.modelFlag.carrierId = e.id;
-        this.modelFlag.x = e.x;
-        this.modelFlag.y = e.y;
-        this.emitSound('boss-phase');
-        this.spawnPopup(e.x, e.y - 0.35, 'FLAG STOLEN!', 0xf43f5e, 1.3, -0.7);
+    if (this.currentMap.mechanic === 'containment-breach' && this.modelFlag) {
+      if (!e.carryingFlag) {
+        // Capture-the-Flag: reaching the Model Hub grabs the flag if it's still at the Hub.
+        // There is NO base health: attackers never deal damage to the Hub.
+        if (this.modelFlag.state === 'hub') {
+          e.carryingFlag = true;
+          this.modelFlag.state = 'carried-enemy';
+          this.modelFlag.carrierId = e.id;
+          this.modelFlag.x = e.x;
+          this.modelFlag.y = e.y;
+          this.emitSound('boss-phase');
+          this.spawnPopup(e.x, e.y - 0.35, 'FLAG STOLEN!', 0xf43f5e, 1.3, -0.7);
+          if (e.def.flying) this.pickNextFlying(e);
+          else this.pickNextReturn(e);
+          return;
+        }
+        // Flag is already outside the base — chase the flag instead of leaking at the Hub!
         if (e.def.flying) this.pickNextFlying(e);
-        else this.pickNextReturn(e);
+        else this.pickNextFlag(e);
         return;
       }
-      // If flag is already carried or dropped elsewhere, agent turns around to escort/intercept!
-      e.carryingFlag = false;
-      if (!e.def.flying) {
-        this.pickNextReturn(e);
-        return;
-      }
-    }
-    if (e.carryingFlag && this.modelFlag && this.modelFlag.carrierId === e.id) {
-      // Flag captured back into a Sandbox -> heavy breach penalty & flag resets to Model Hub!
-      this.resetModelFlagToHub();
-      this.spawnPopup(e.x, e.y - 0.4, 'WEIGHTS EXFILTRATED!', 0xf43f5e, 1.6, -0.7);
+      // Flag carried all the way back to a Sandbox -> Attackers win immediately!
+      e.dead = true;
+      e.leaked = true;
+      this.stats.leaks++;
+      this.lives = 0;
+      this.over = 'lost';
+      this.spawnPopup(e.x, e.y - 0.4, 'FLAG CAPTURED!', 0xf43f5e, 1.8, -0.7);
+      this.emitSound('ui-lose');
+      return;
     }
     e.dead = true;
     e.leaked = true;
     this.stats.leaks++;
-    const cost = e.carryingFlag ? Math.max(3, e.def.lifeCost * 2) : e.def.lifeCost;
+    const cost = e.def.lifeCost;
     this.lives = Math.max(0, this.lives - cost);
     this.emitSound('leak');
     if (this.lives <= 0) {
@@ -1786,38 +1908,94 @@ export class Game {
         if (e.slowT <= 0) { e.slowT = 0; e.slowF = 1; }
       }
 
+      const chasingFlag =
+        this.currentMap.mechanic === 'containment-breach' &&
+        !!this.modelFlag &&
+        !e.carryingFlag &&
+        this.modelFlag.state !== 'hub';
+
       if (e.def.flying) {
         this.pickNextFlying(e);
-        const tx = e.nx + 0.5;
-        const ty = e.ny + 0.5;
+        const tx = chasingFlag && this.modelFlag ? this.modelFlag.x : e.nx + 0.5;
+        const ty = chasingFlag && this.modelFlag ? this.modelFlag.y : e.ny + 0.5;
         const dx = tx - e.x;
         const dy = ty - e.y;
         const d = Math.hypot(dx, dy);
         const stepDist = spd * dt;
+        const candX = d <= stepDist ? tx : e.x + (dx / d) * stepDist;
+        const candY = d <= stepDist ? ty : e.y + (dy / d) * stepDist;
+        const blocking = this.findBlockingBarrier(e.x, e.y, candX, candY, 0.28);
+        if (blocking) {
+          e.vx = 0;
+          e.vy = 0;
+          if (!e.carryingFlag) this.breachBarrierWithSacrifice(e, blocking);
+          continue;
+        }
         if (d <= stepDist) {
           e.x = tx;
           e.y = ty;
           e.vx = 0;
           e.vy = 0;
-          this.leakEnemy(e);
+          if (!chasingFlag) this.leakEnemy(e);
         } else {
           e.vx = (dx / d) * spd;
           e.vy = (dy / d) * spd;
-          e.x += e.vx * dt;
-          e.y += e.vy * dt;
+          e.x = candX;
+          e.y = candY;
           e.cx = Math.max(0, Math.min(this.w - 1, Math.floor(e.x)));
           e.cy = Math.max(0, Math.min(this.h - 1, Math.floor(e.y)));
           e.ang = turnToward(e.ang, Math.atan2(dy, dx), 10 * dt);
           e.rem = d - stepDist;
         }
+        if (e.carryingFlag && this.modelFlag && this.modelFlag.carrierId === e.id) {
+          this.modelFlag.x = e.x;
+          this.modelFlag.y = e.y;
+        }
         continue;
       }
 
-      // Ground enemy movement along BFS waypoints (toward exits normally, or back to sandboxes if carrying the Flag!)
-      const activeDist = e.carryingFlag ? this.returnDist : this.dist;
-      const pickStep = () => (e.carryingFlag ? this.pickNextReturn(e) : this.pickNext(e));
+      // Ground enemy movement along BFS waypoints:
+      // - carryingFlag -> returnDist (back to Sandboxes)
+      // - chasingFlag -> flagDist (chase dropped/carried flag outside base!)
+      // - default -> dist (toward Model Hub / Exits)
+      if (chasingFlag) this.ensureFlagDist();
+      const activeDist = e.carryingFlag ? this.returnDist : chasingFlag ? this.flagDist : this.dist;
+      const pickStep = () => (e.carryingFlag ? this.pickNextReturn(e) : chasingFlag ? this.pickNextFlag(e) : this.pickNext(e));
       let rem = spd * dt;
-      if (e.nx === e.cx && e.ny === e.cy && activeDist[this.idx(e.cx, e.cy)] > 0) {
+
+      // When chasing a flag nearby, steer directly toward the exact flag position so pickup/escort is responsive
+      if (chasingFlag && this.modelFlag && Math.hypot(this.modelFlag.x - e.x, this.modelFlag.y - e.y) <= 1.65) {
+        const dx = this.modelFlag.x - e.x;
+        const dy = this.modelFlag.y - e.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.12) {
+          const step = Math.min(rem, d - 0.1);
+          const candX = e.x + (dx / d) * step;
+          const candY = e.y + (dy / d) * step;
+          const blocking = this.findBlockingBarrier(e.x, e.y, candX, candY, 0.28);
+          if (blocking) {
+            e.vx = 0;
+            e.vy = 0;
+            this.breachBarrierWithSacrifice(e, blocking);
+          } else {
+            e.x = candX;
+            e.y = candY;
+            e.cx = Math.max(0, Math.min(this.w - 1, Math.floor(e.x)));
+            e.cy = Math.max(0, Math.min(this.h - 1, Math.floor(e.y)));
+            e.nx = e.cx;
+            e.ny = e.cy;
+            e.vx = (dx / d) * spd;
+            e.vy = (dy / d) * spd;
+            e.ang = turnToward(e.ang, Math.atan2(dy, dx), 12 * dt);
+          }
+        }
+        e.rem = d;
+        continue;
+      }
+
+      if (chasingFlag && activeDist[this.idx(e.nx, e.ny)] > activeDist[this.idx(e.cx, e.cy)]) {
+        pickStep();
+      } else if (e.nx === e.cx && e.ny === e.cy && activeDist[this.idx(e.cx, e.cy)] > 0) {
         pickStep();
       }
       for (let guard = 0; guard < 4 && rem > 1e-9 && !e.dead; guard++) {
@@ -1827,13 +2005,20 @@ export class Game {
         const dy = ty - e.y;
         const d = Math.hypot(dx, dy);
         if (d <= rem) {
+          const blocking = this.findBlockingBarrier(e.x, e.y, tx, ty, 0.28);
+          if (blocking) {
+            e.vx = 0;
+            e.vy = 0;
+            if (!e.carryingFlag) this.breachBarrierWithSacrifice(e, blocking);
+            break;
+          }
           e.x = tx;
           e.y = ty;
           rem -= d;
           e.cx = e.nx;
           e.cy = e.ny;
           if (activeDist[this.idx(e.cx, e.cy)] === 0) {
-            this.leakEnemy(e);
+            if (!chasingFlag) this.leakEnemy(e);
             if (!e.dead) break;
           } else {
             pickStep();
@@ -1844,10 +2029,19 @@ export class Game {
             }
           }
         } else {
+          const candX = e.x + (dx / d) * rem;
+          const candY = e.y + (dy / d) * rem;
+          const blocking = this.findBlockingBarrier(e.x, e.y, candX, candY, 0.28);
+          if (blocking) {
+            e.vx = 0;
+            e.vy = 0;
+            if (!e.carryingFlag) this.breachBarrierWithSacrifice(e, blocking);
+            break;
+          }
           e.vx = (dx / d) * spd;
           e.vy = (dy / d) * spd;
-          e.x += (dx / d) * rem;
-          e.y += (dy / d) * rem;
+          e.x = candX;
+          e.y = candY;
           e.ang = turnToward(e.ang, Math.atan2(dy, dx), 12 * dt);
           rem = 0;
         }
@@ -2157,7 +2351,14 @@ export class Game {
         this.spawnPopup(e.x, e.y - 0.45, 'SACRIFICE!', 0xf59e0b, 1.0, -0.85);
         const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
         Object.assign(ring, { active: true, x: e.x, y: e.y, r: 2.2, ttl: 0.4, max: 0.4, color: 0xf59e0b });
-        // Scorch nearest defense within 1.85 cells
+        // Scorch nearest defense within 1.85 cells and drop any nearby solid Link Wall!
+        for (const link of this.barrierLinks) {
+          if (link.downTimer <= 0 && pointToSegmentDist(e.x, e.y, link.x1, link.y1, link.x2, link.y2) <= 1.35) {
+            link.downTimer = 4.5;
+            link.maxDown = 4.5;
+            this.spawnPopup((link.x1 + link.x2) / 2, (link.y1 + link.y2) / 2 - 0.3, 'WALL BREACHED!', 0xf59e0b, 1.1, -0.7);
+          }
+        }
         for (const t of this.towers) {
           if (t.hp <= 0) continue;
           if (Math.hypot(t.x + 0.5 - e.x, t.y + 0.5 - e.y) <= 1.85) {
@@ -3112,6 +3313,23 @@ export class Game {
         ny = Math.max(0.3, Math.min(this.h - 0.3, fz.y + Math.sin(ang) * minR));
       }
     }
+    // Nothing can pass through a solid Link Wall, not even a Patch Bot!
+    const blocking = this.findBlockingBarrier(x, y, nx, ny, 0.28);
+    if (blocking) {
+      // Try sliding tangentially along the wall toward the target so Patch Bot can route around open pylon ends
+      const bdx = blocking.x2 - blocking.x1;
+      const bdy = blocking.y2 - blocking.y1;
+      const blen = Math.hypot(bdx, bdy) || 1;
+      let txDir = bdx / blen;
+      let tyDir = bdy / blen;
+      if (txDir * dx + tyDir * dy < 0) { txDir = -txDir; tyDir = -tyDir; }
+      const slideX = Math.max(0.3, Math.min(this.w - 0.3, x + txDir * step));
+      const slideY = Math.max(0.3, Math.min(this.h - 0.3, y + tyDir * step));
+      if (!this.findBlockingBarrier(x, y, slideX, slideY, 0.24)) {
+        return { nx: slideX, ny: slideY, vx: txDir, vy: tyDir };
+      }
+      return { nx: x, ny: y, vx: 0, vy: 0 };
+    }
     return { nx, ny, vx: ux, vy: uy };
   }
 
@@ -3329,41 +3547,42 @@ export class Game {
       if (eb.ttl <= 0) eb.active = false;
     }
 
-    // 1. Barrier Link Pylon walls: slow (never fully stop) & damage any active agent crossing the laser beam!
+    // 1. Barrier Link Pylon solid walls: tick down breached walls and restore them after ~4.5s!
     if (this.barrierLinks.length > 0) {
-      const enemyCount = this.enemies.length;
       for (const link of this.barrierLinks) {
-        const hitOpts: HitOpts = {
-          armorPierce: false,
-          shieldMultiplier: 1,
-          shieldStrip: link.tier >= 2 ? 12 * dt : 0,
-          burnDps: 0,
-          burnDuration: 0,
-        };
-        for (let ei = 0; ei < enemyCount; ei++) {
-          const e = this.enemies[ei];
-          if (e.dead || e.inSandbox) continue;
-          if (lineIntersectsCircle(link.x1, link.y1, link.x2, link.y2, e.x, e.y, 0.42)) {
-            e.slowT = Math.max(e.slowT, 0.65);
-            e.slowF = Math.min(e.slowF, link.slowFactor);
-            this.damageEnemy(e, link.dps * dt, link.owner, hitOpts);
+        if (link.downTimer > 0) {
+          link.downTimer = Math.max(0, link.downTimer - dt);
+          if (link.downTimer === 0) {
+            const mx = (link.x1 + link.x2) / 2;
+            const my = (link.y1 + link.y2) / 2;
+            const ring = acquire(this.rings, () => ({ active: false, x: 0, y: 0, r: 0, ttl: 0, max: 0, color: 0 }));
+            Object.assign(ring, { active: true, x: mx, y: my, r: 1.2, ttl: 0.35, max: 0.35, color: 0x2dd4bf });
+            this.spawnPopup(mx, my - 0.25, 'WALL RESTORED!', 0x2dd4bf, 0.9, -0.65);
           }
         }
       }
     }
 
-    // 2. Capture-the-Flag: if the Model Flag is dropped on the floor, any passing agent can pick it up!
-    if (this.modelFlag && this.modelFlag.state === 'dropped') {
+    // 2. Capture-the-Flag: if the Model Flag is dropped OR carried by a Patch Bot, any passing agent grabs/intercepts it!
+    if (this.modelFlag && (this.modelFlag.state === 'dropped' || this.modelFlag.state === 'carried-patch')) {
       for (const e of this.enemies) {
         if (e.dead || e.inSandbox) continue;
         if (Math.hypot(e.x - this.modelFlag.x, e.y - this.modelFlag.y) <= 0.72) {
+          const wasPatch = this.modelFlag.state === 'carried-patch';
+          if (wasPatch) {
+            for (const k of this.knights) {
+              if (k.active && k.id === this.modelFlag.carrierId) {
+                k.carryingFlag = false;
+              }
+            }
+          }
           e.carryingFlag = true;
           this.modelFlag.state = 'carried-enemy';
           this.modelFlag.carrierId = e.id;
           this.modelFlag.x = e.x;
           this.modelFlag.y = e.y;
           this.emitSound('enrage');
-          this.spawnPopup(e.x, e.y - 0.35, 'FLAG PICKED UP!', 0xf43f5e, 1.1, -0.7);
+          this.spawnPopup(e.x, e.y - 0.35, wasPatch ? 'FLAG INTERCEPTED!' : 'FLAG PICKED UP!', 0xf43f5e, 1.15, -0.7);
           if (e.def.flying) this.pickNextFlying(e);
           else this.pickNextReturn(e);
           break;

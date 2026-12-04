@@ -1535,6 +1535,11 @@ export class Renderer {
 
   private updateOnMapHealth(dtSec: number): void {
     const g = this.game;
+    if (g.currentMap.mechanic === 'containment-breach') {
+      this.healthC.visible = false;
+      return;
+    }
+    this.healthC.visible = true;
     if (g.lives < this.lastLives) {
       this.damageFlash = 0.55;
     }
@@ -2543,15 +2548,26 @@ export class Renderer {
 
     // Sandbox Breach: Barrier Link Pylon walls, Capture-the-Flag Model Weights Flag, Exploit Beacons, and Message Board Sync Links
     if (gm.currentMap.mechanic === 'containment-breach') {
-      // 1. Barrier Link Pylon laser walls between linked pylons (<= 5 cells apart)
+      // 1. Barrier Link Pylon solid laser walls between linked pylons (<= 5 cells apart)
       for (const link of gm.barrierLinks) {
         const x1 = link.x1 * CELL, y1 = link.y1 * CELL;
         const x2 = link.x2 * CELL, y2 = link.y2 * CELL;
-        const pulse = 0.65 + 0.30 * Math.sin(gm.time * 9 + link.aId + link.bId);
-        const col = link.tier >= 2 ? 0x67e8f9 : 0x2dd4bf;
-        glow.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 10 + link.tier * 2, color: col, alpha: 0.28 * pulse });
-        g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 3.4 + link.tier * 0.6, color: col, alpha: 0.90 });
-        g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 1.4, color: 0xffffff, alpha: 0.85 * pulse });
+        if (link.downTimer > 0) {
+          // Temporarily breached wall: dim dashed/flickering amber-red line + recharge ring at midpoint
+          const frac = 1 - Math.min(1, link.downTimer / Math.max(0.1, link.maxDown));
+          drawDashedLine(g, x1, y1, x2, y2, 0xf59e0b, 0.45);
+          const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+          g.circle(mx, my, 8).fill({ color: 0x1a0e0a, alpha: 0.78 }).stroke({ width: 1.4, color: 0xf59e0b, alpha: 0.75 });
+          if (frac > 0.01) {
+            g.moveTo(mx, my - 8).arc(mx, my, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac).stroke({ width: 2.2, color: 0x2dd4bf, alpha: 0.95 });
+          }
+        } else {
+          const pulse = 0.68 + 0.28 * Math.sin(gm.time * 9 + link.aId + link.bId);
+          const col = link.tier >= 2 ? 0x67e8f9 : 0x2dd4bf;
+          glow.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 12 + link.tier * 2, color: col, alpha: 0.34 * pulse });
+          g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4.2 + link.tier * 0.7, color: col, alpha: 0.96 });
+          g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 1.6, color: 0xffffff, alpha: 0.90 * pulse });
+        }
       }
 
       // 2. Capture-the-Flag: Model Weights Flag (at Hub, carried by enemy, dropped on floor, or carried by Patch Bot)
@@ -2698,7 +2714,8 @@ export class Renderer {
     const isOfficeDeadline = gm.currentMap.mechanic === 'office-deadline-rush' && gm.deadlineActive;
     const isZooStampede = gm.currentMap.mechanic === 'zoo-stampede-enrage' && gm.stampedeActive;
     const isArcadeMultiball = gm.currentMap.mechanic === 'arcade-multiball-combo' && gm.multiballActive;
-    if (!isMarsStorm && !isKitchenRush && !isCyberEmp && !isBioMutation && !isOfficeDeadline && !isZooStampede && !isArcadeMultiball) {
+    const isCtfAlert = gm.currentMap.mechanic === 'containment-breach' && !!gm.modelFlag && gm.modelFlag.state !== 'hub';
+    if (!isMarsStorm && !isKitchenRush && !isCyberEmp && !isBioMutation && !isOfficeDeadline && !isZooStampede && !isArcadeMultiball && !isCtfAlert) {
       if (this.stormAlertG.visible) this.stormAlertG.visible = false;
       if (this.stormAlertText.visible) this.stormAlertText.visible = false;
       return;
@@ -2753,6 +2770,20 @@ export class Renderer {
       g.rect(0, 0, BOARD_W, BOARD_H).fill({ color: 0xf472b6, alpha: pulse });
       this.stormAlertText.text = 'MULTIBALL FRENZY! · +50% BOUNTY JACKPOT';
       this.stormAlertText.style.fill = 0xfef08a;
+    } else if (isCtfAlert && gm.modelFlag) {
+      const fState = gm.modelFlag.state;
+      if (fState === 'carried-enemy') {
+        const pulse = 0.05 + 0.03 * Math.sin(gm.time * 10);
+        g.rect(0, 0, BOARD_W, BOARD_H).fill({ color: 0xf43f5e, alpha: pulse });
+        this.stormAlertText.text = 'CTF ALERT · FLAG STOLEN! STOP CARRIER BEFORE SANDBOX!';
+        this.stormAlertText.style.fill = 0xfda4af;
+      } else if (fState === 'dropped') {
+        this.stormAlertText.text = 'CTF · FLAG DROPPED! PATCH BOT CAN RECOVER IT';
+        this.stormAlertText.style.fill = 0xfef08a;
+      } else {
+        this.stormAlertText.text = 'CTF · PATCH BOT RETURNING FLAG TO MODEL HUB!';
+        this.stormAlertText.style.fill = 0x6ee7b7;
+      }
     } else {
       // Soft icy cyan-white translucent fridge-light trapezoid/mist radiating leftward from open fridge (exits)
       const exits = gm.currentMap.exits;

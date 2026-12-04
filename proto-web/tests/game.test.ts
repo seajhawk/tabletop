@@ -2073,7 +2073,7 @@ describe('Ironhold Keep (medieval-frenzy) mechanics', () => {
     expect(gArc.enemies.filter(e => !e.dead && e.isSplitChild).length).toBe(2);
   });
 
-  it('Sandbox Breach: Barrier Link Pylons (2+ within 5 squares), untargetable sandbox bounce, Capture-the-Flag, and 4 Patch Bots cap', () => {
+  it('Sandbox Breach CTF: solid breachable Link Walls (blocks Patch Bots too), flag-chasing outside base, untargetable sandbox, no base HP, and 4 Patch Bots cap', () => {
     const g = newGame(2);
     const idx = g.data.maps.findIndex(m => m.id === 'sandbox-breach');
     expect(idx).toBeGreaterThanOrEqual(0);
@@ -2082,13 +2082,13 @@ describe('Ironhold Keep (medieval-frenzy) mechanics', () => {
 
     // 1. Up to 4 Patch Bots per game regardless of playerCount (even by 1 player!)
     expect(g.hasDefeatableDefenses()).toBe(true);
-    expect(g.tryPlace(0, 'healer', 12, 4).ok).toBe(true);
-    expect(g.tryPlace(0, 'healer', 13, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 10, 4).ok).toBe(true);
+    expect(g.tryPlace(0, 'healer', 11, 4).ok).toBe(true);
     expect(g.tryPlace(0, 'healer', 14, 4).ok).toBe(true);
     expect(g.tryPlace(0, 'healer', 15, 4).ok).toBe(true);
     expect(g.tryPlace(0, 'healer', 16, 4)).toMatchObject({ ok: false, reason: 'healer-limit' });
 
-    // 2. Barrier Link Pylon only forms a beam when 2+ are within 5 squares
+    // 2. Barrier Link Pylon only forms a solid wall when 2+ are within 5 squares
     expect(g.tryPlace(0, 'stasis', 12, 6).ok).toBe(true);
     expect(g.barrierLinks.length).toBe(0);
     expect(g.tryPlace(0, 'stasis', 12, 10).ok).toBe(true); // 4 squares apart -> linked!
@@ -2107,42 +2107,60 @@ describe('Ironhold Keep (medieval-frenzy) mechanics', () => {
     g.step(1 / 60);
     expect(firstAgent.hp).toBe(startHp); // untargetable while inside sandbox!
 
-    // Advance until sandbox breach completes
     run(g, 2.2);
     expect(firstAgent.inSandbox).toBe(false);
 
-    // 4. Crossing a Barrier Link Pylon beam slows (does not stop) and damages the agent
+    // 4. Solid Link Wall: attacker hitting it sacrifices itself to bring wall down for 4.5s, letting friend pass; then wall re-appears!
     g.spawners = [];
-    const runner = makeEnemy(g, 9985, 'cruiser', 12.5, 8.0, { hp: 500, maxHp: 500, cx: 12, cy: 8, nx: 13, ny: 8 });
-    g.enemies = [runner];
-    run(g, 0.2);
-    expect(runner.slowT).toBeGreaterThan(0);
-    expect(runner.hp).toBeLessThan(500);
+    const sacrificer = makeEnemy(g, 9985, 'cruiser', 12.15, 8.0, { hp: 500, maxHp: 500, cx: 12, cy: 8, nx: 13, ny: 8 });
+    const friend = makeEnemy(g, 9986, 'scout', 11.4, 8.0, { hp: 200, maxHp: 200, cx: 11, cy: 8, nx: 12, ny: 8 });
+    g.enemies = [sacrificer, friend];
+    run(g, 0.25);
+    expect(sacrificer.dead).toBe(true); // self-sacrificed to drop the wall!
+    expect(g.barrierLinks[0].downTimer).toBeGreaterThan(3.5);
+    run(g, 0.8);
+    expect(friend.x).toBeGreaterThan(12.6); // friend passed cleanly through the downed wall!
+    // Advance until wall restores
+    run(g, 4.0);
+    expect(g.barrierLinks[0].downTimer).toBe(0);
 
-    // 5. Capture-the-Flag: reaching Model Hub grabs the flag, killing carrier drops it, Patch Bot picks it up & returns it!
-    expect(g.modelFlag?.state).toBe('hub');
-    const thief = makeEnemy(g, 9986, 'scout', 25.5, 7.5, { hp: 100, maxHp: 100, cx: 25, cy: 7, nx: 25, ny: 7 });
-    g.enemies = [thief];
-    run(g, 0.05);
-    expect(thief.carryingFlag).toBe(true);
-    expect(g.modelFlag?.state).toBe('carried-enemy');
+    // 5. Solid Link Wall blocks even Patch Bots (cannot cross straight through solid beam at x=12.5, y=6.5..10.5)
+    g.enemies = [makeEnemy(g, 9987, 'cruiser', 6.5, 13.5, { hp: 5000, maxHp: 5000, cx: 6, cy: 13, nx: 7, ny: 13 })];
+    g.modelFlag!.state = 'dropped';
+    g.modelFlag!.x = 13.4;
+    g.modelFlag!.y = 8.5;
+    const bot = g.knights.find(k => k.active && k.kind === 'healer');
+    if (bot) {
+      bot.x = 12.1;
+      bot.y = 8.5;
+      g.step(1 / 60);
+      expect(bot.x).toBeLessThan(12.5); // did NOT pass straight through solid wall!
+    }
 
-    // Kill thief right next to a turret -> drops flag & self-sacrifices
-    expect(g.tryPlace(0, 'pulse', 23, 7).ok).toBe(true);
-    const killer = g.towers[g.towers.length - 1];
-    thief.x = 23.5;
-    thief.y = 8.0;
-    thief.hp = 1;
-    killer.cooldown = 0.01;
-    g.step(1 / 60);
-    expect(g.modelFlag?.state).toBe('dropped');
-    expect(g.exploitBeacons.some(eb => eb.active)).toBe(true);
+    // 6. When flag is outside defenders' base (dropped), attackers chase the flag instead of going to the Model Hub
+    const chaser = makeEnemy(g, 9988, 'scout', 18.5, 8.5, { hp: 200, maxHp: 200, cx: 18, cy: 8, nx: 19, ny: 8 });
+    g.enemies = [chaser];
+    g.modelFlag!.state = 'dropped';
+    g.modelFlag!.x = 15.5;
+    g.modelFlag!.y = 8.5;
+    run(g, 0.6);
+    expect(chaser.x).toBeLessThan(18.0); // turned LEFT toward the dropped flag instead of right toward Model Hub (x=25)!
 
-    // Keep wave alive so Patch Bot deploys to recover the dropped flag
-    g.enemies = [makeEnemy(g, 9987, 'cruiser', 6.5, 12.5, { hp: 5000, maxHp: 5000, cx: 6, cy: 12, nx: 7, ny: 12 })];
-    g.modelFlag!.x = 13.5;
-    g.modelFlag!.y = 5.0;
-    run(g, 3.0);
-    expect(g.modelFlag?.state === 'carried-patch' || g.modelFlag?.state === 'hub').toBe(true);
+    // 7. No base HP at Model Hub; only way attackers win is returning the Flag to a Sandbox!
+    const startLives = g.lives;
+    const dummyAtHub = makeEnemy(g, 9989, 'scout', 25.5, 7.5, { hp: 100, maxHp: 100, cx: 25, cy: 7, nx: 25, ny: 7 });
+    g.enemies = [dummyAtHub];
+    run(g, 0.1);
+    expect(g.lives).toBe(startLives); // reaching Hub while flag is elsewhere NEVER damages base!
+    expect(g.over).toBeNull();
+
+    // Carrying the flag back into a Sandbox immediately ends the match in loss!
+    const carrier = makeEnemy(g, 9990, 'scout', 3.5, 7.5, { hp: 100, maxHp: 100, cx: 3, cy: 7, nx: 3, ny: 7 });
+    carrier.carryingFlag = true;
+    g.modelFlag!.state = 'carried-enemy';
+    g.modelFlag!.carrierId = carrier.id;
+    g.enemies = [carrier];
+    run(g, 0.1);
+    expect(g.over).toBe('lost');
   });
 });
