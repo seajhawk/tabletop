@@ -11,7 +11,7 @@ import { buildMilitaryTextures, type MilitaryTextureSet } from './militarySprite
 import { buildTheaterTextures, type TheaterTextureSet } from './theaterSprites';
 import {
   activeTurretOrder, boardCellCenter, boardCellSize, boardLocalToWorld, CELL, creditChipRect, dockToWorld, GRID_H, GRID_W, HUD_BUTTON_IDS, isPhoneLayout,
-  PHONE_SETTINGS, RADIAL_BTN_R, RADIAL_RADIUS, radialButtons, SETTINGS_BUTTON_IDS,
+  mapDropdownItemRects, mapDropdownRect, PHONE_SETTINGS, RADIAL_BTN_R, RADIAL_RADIUS, radialButtons, SETTINGS_BUTTON_IDS,
   settingsButtonRects, settingsPanelRect, slotRect, SUMMARY_BUTTON_IDS,
   summaryButtonRects, summaryCardRect,
   type ButtonId, type HudButtonId, type LayoutDef, type Rect,
@@ -307,6 +307,10 @@ export class Renderer {
   private settingsTip = mkText(SETTINGS_TIP_DESKTOP, 11, C.ice, { align: 'center' });
   private settingsModalKey = '';
   private settingsStatus = mkText('', 11, C.ice, { bold: true, align: 'center' });
+  private mapDropdownLayer = new Container();
+  private mapDropdownBg = new Graphics();
+  private mapDropdownItems: { bg: Graphics; label: Text }[] = [];
+  private mapDropdownKey = '';
 
   private healthC = new Container();
   private healthG = new Graphics();
@@ -1273,12 +1277,13 @@ export class Renderer {
       this.settingsTip.position.set(pr.x + pr.w / 2, pr.y + pr.h - 32);
     }
     for (const sb of this.settingsButtons) {
-      const size = sb.id === 'close' ? (phone ? 32 : 15) : phone ? 21 : 13;
-      set(sb.label, size, phone && sb.id !== 'close' ? Math.floor(sb.rect.w - 16) : 0);
+      const size = sb.id === 'close' || sb.id === 'map-list' ? (phone ? 32 : 15) : phone ? 21 : 13;
+      set(sb.label, size, phone && sb.id !== 'close' && sb.id !== 'map-list' ? Math.floor(sb.rect.w - 16) : 0);
       sb.label.anchor.set(0.5);
       sb.label.position.set(sb.rect.x + sb.rect.w / 2, sb.rect.y + sb.rect.h / 2);
     }
     this.settingsModalKey = '';
+    this.mapDropdownKey = '';
   }
 
   private buildHud(): void {
@@ -1320,6 +1325,9 @@ export class Renderer {
       this.settingsLayer.addChild(bg, label);
       this.settingsButtons.push({ id, rect, bg, label, state: '', text: '' });
     }
+    this.mapDropdownLayer.visible = false;
+    this.mapDropdownLayer.addChild(this.mapDropdownBg);
+    this.settingsLayer.addChild(this.mapDropdownLayer);
     this.applySettingsTypography(this.getLayout());
   }
 
@@ -1331,8 +1339,12 @@ export class Renderer {
       case 'fullscreen': return '⛶';
       case 'settings': return '⚙';
       case 'close': return '✕';
-      case 'map': return `Map: ${g.currentMap.name}`;
-      case 'players': return `Players: ${this.getLayout().playerCount}P`;
+      case 'map': return `Map: ${g.mapIndex + 1}. ${g.currentMap.name}`;
+      case 'map-list': return this.input.mapDropdownOpen ? '▴' : '▾';
+      case 'p1': return '1P';
+      case 'p2': return '2P';
+      case 'p3': return '3P';
+      case 'p4': return '4P';
       case 'screen': return `Screen: ${this.getLayout().screenLabel}`;
       case 'difficulty': return `Diff: ${DIFFICULTIES[g.difficulty].label}`;
       case 'waves': return `Waves: ${g.waveCount}`;
@@ -1422,6 +1434,8 @@ export class Renderer {
       const pressed = this.input.isPressed(sb.id);
       const muted = sb.id === 'sfx' && this.isMuted();
       const on =
+        (sb.id === 'map-list' && this.input.mapDropdownOpen) ||
+        (sb.id === `p${layout.playerCount}`) ||
         (sb.id === 'speed' && this.game.speed === 2) ||
         (sb.id === 'auto' && this.game.autoWave) ||
         (sb.id === 'stats' && this.showStats());
@@ -1451,6 +1465,71 @@ export class Renderer {
         .stroke({ width: ph ? 3 : 1.5, color: stroke, alpha: hasSprites ? 0.78 : 0.6 });
       sb.label.style.fill = hasSprites ? 0xdbe2d8 : theme.borderColor;
       sb.label.alpha = alpha;
+    }
+
+    this.updateMapDropdown(layout, theme, hasSprites);
+  }
+
+  private updateMapDropdown(layout: LayoutDef, theme: TheaterTheme, hasSprites: boolean): void {
+    const open = this.input.mapDropdownOpen;
+    if (this.mapDropdownLayer.visible !== open) this.mapDropdownLayer.visible = open;
+    if (!open) return;
+
+    const maps = this.game.maps;
+    const pressedIdx = maps.findIndex((_, i) => this.input.isMapOptionPressed(i));
+    const key = `${theme.id}|${layout.id}|${this.game.mapIndex}|${maps.length}|${pressedIdx}`;
+    if (key === this.mapDropdownKey) return;
+    this.mapDropdownKey = key;
+
+    const phone = isPhoneLayout(layout);
+    const dr = mapDropdownRect(layout);
+    const items = mapDropdownItemRects(layout, maps.length);
+
+    while (this.mapDropdownItems.length < maps.length) {
+      const bg = new Graphics();
+      const label = mkText('', phone ? 18 : 11.5, C.ice, { bold: true });
+      label.anchor.set(0, 0.5);
+      this.mapDropdownLayer.addChild(bg, label);
+      this.mapDropdownItems.push({ bg, label });
+    }
+
+    this.mapDropdownBg.clear()
+      .roundRect(dr.x, dr.y, dr.w, dr.h, phone ? 18 : 10)
+      .fill({ color: hasSprites ? 0x0b1210 : 0x071424, alpha: 0.985 })
+      .stroke({ width: phone ? 3 : 1.8, color: hasSprites ? theme.borderColor : C.cyan, alpha: 0.92 });
+
+    for (let i = 0; i < this.mapDropdownItems.length; i++) {
+      const item = this.mapDropdownItems[i];
+      const active = i < maps.length;
+      item.bg.visible = active;
+      item.label.visible = active;
+      if (!active) continue;
+
+      const r = items[i];
+      const selected = i === this.game.mapIndex;
+      const pressed = i === pressedIdx;
+      const fill = pressed
+        ? (hasSprites ? 0x3b4d42 : 0x2f6a99)
+        : selected
+          ? (hasSprites ? 0x2d4a3a : 0x1d6f5a)
+          : theme.slotBg;
+      const stroke = selected
+        ? (hasSprites ? 0x8be0ae : C.cyan)
+        : theme.borderColor;
+
+      item.bg.clear()
+        .roundRect(r.x, r.y, r.w, r.h, phone ? 12 : 6)
+        .fill({ color: fill, alpha: 0.96 })
+        .stroke({ width: selected ? (phone ? 3 : 1.8) : (phone ? 1.8 : 1), color: stroke, alpha: selected ? 0.95 : 0.45 });
+
+      const fontSize = phone ? 18 : 11.5;
+      item.label.text = `${i + 1}. ${maps[i].name}`;
+      item.label.style.fontSize = fontSize;
+      item.label.style.fill = selected ? 0xffffff : (hasSprites ? 0xdbe2d8 : theme.borderColor);
+      item.label.style.wordWrap = phone;
+      item.label.style.wordWrapWidth = phone ? Math.floor(r.w - 20) : 0;
+      item.label.style.lineHeight = Math.round(fontSize * 1.2);
+      item.label.position.set(r.x + (phone ? 12 : 8), r.y + r.h / 2);
     }
   }
 

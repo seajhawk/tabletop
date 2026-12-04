@@ -37,7 +37,9 @@ export interface Dock { player: number; cx: number; cy: number; rot: number; sca
 
 export const HUD_BUTTON_IDS = ['wave', 'pause', 'fullscreen', 'settings'] as const;
 export type HudButtonId = typeof HUD_BUTTON_IDS[number];
-export const SETTINGS_BUTTON_IDS = ['map', 'players', 'screen', 'difficulty', 'waves', 'speed', 'auto', 'sfx', 'stats', 'reset', 'stress', 'install', 'update', 'close'] as const;
+export const SETTINGS_BUTTON_IDS = [
+  'map', 'map-list', 'p1', 'p2', 'p3', 'p4', 'screen', 'difficulty', 'waves', 'speed', 'auto', 'sfx', 'stats', 'reset', 'stress', 'install', 'update', 'close',
+] as const;
 export type SettingsButtonId = typeof SETTINGS_BUTTON_IDS[number];
 export const SUMMARY_BUTTON_IDS = ['add-waves', 'play-again', 'next-map'] as const;
 export type SummaryButtonId = typeof SUMMARY_BUTTON_IDS[number];
@@ -313,14 +315,21 @@ export function layoutsForPlayers(playerCount: number): LayoutDef[] {
   return LAYOUTS.filter(l => l.playerCount === playerCount);
 }
 
+/** Select a layout matching `targetCount` (1..4) while preserving Phone vs Tabletop preference when available. */
+export function selectPlayersLayout(currentIdx: number, targetCount: PlayerCount): number {
+  const cur = LAYOUTS[currentIdx] ?? LAYOUTS[0];
+  if (cur.playerCount === targetCount) return currentIdx;
+  const wantPhone = isPhoneLayout(cur);
+  const candidates = layoutsForPlayers(targetCount);
+  const preferred = candidates.find(l => isPhoneLayout(l) === wantPhone) ?? candidates[0];
+  return preferred ? LAYOUTS.indexOf(preferred) : 0;
+}
+
 /** Pick the next player count (1->2->3->4->1) while preserving Phone vs Tabletop preference when available. */
 export function cyclePlayersLayout(currentIdx: number): number {
   const cur = LAYOUTS[currentIdx] ?? LAYOUTS[0];
-  const wantPhone = isPhoneLayout(cur);
   const nextCount = ((cur.playerCount % 4) + 1) as PlayerCount;
-  const candidates = layoutsForPlayers(nextCount);
-  const preferred = candidates.find(l => isPhoneLayout(l) === wantPhone) ?? candidates[0];
-  return preferred ? LAYOUTS.indexOf(preferred) : 0;
+  return selectPlayersLayout(currentIdx, nextCount);
 }
 
 /** Cycle through screen/arrangement options within the current player count. */
@@ -542,10 +551,10 @@ export function hitHudButton(layout: LayoutDef, x: number, y: number): HudButton
   return null;
 }
 
-/** Phone stages (548 wide) render at ~0.51..0.71 scale, so Settings is a stage-centred modal with >=92 world-px targets (>=44 CSS px at 360x640). */
+/** Phone stages (548 wide) render at ~0.51..0.71 scale, so Settings is a stage-centred modal with >=90 world-px targets (>=44 CSS px at 360x640). */
 export const PHONE_SETTINGS = {
-  w: 516, h: 1060, margin: 18, rowH: 92, gap: 12, headerH: 104, closeW: 92,
-  statusTop: 842, statusH: 120, tipTop: 970, tipH: 80,
+  w: 516, h: 1100, margin: 18, rowH: 90, gap: 10, headerH: 98, closeW: 92,
+  statusTop: 896, statusH: 116, tipTop: 1016, tipH: 76,
 } as const;
 
 export function settingsPanelRect(layout: LayoutDef): Rect {
@@ -568,28 +577,41 @@ export function settingsButtonRects(layout: LayoutDef): Record<SettingsButtonId,
     const { margin: m, rowH: bh, gap: g, headerH, closeW } = PHONE_SETTINGS;
     const fw = pw - m * 2, hw = (fw - g) / 2, x0 = px + m, x1 = x0 + hw + g;
     const ry = (i: number) => py + headerH + i * (bh + g);
+    const mapDropW = 92;
+    const pGap = 10;
+    const pw4 = (fw - pGap * 3) / 4;
     return {
-      close: { x: px + pw - m - closeW, y: py + 5, w: closeW, h: bh },
-      map: { x: x0, y: ry(0), w: fw, h: bh },
-      players: { x: x0, y: ry(1), w: hw, h: bh },
-      screen: { x: x1, y: ry(1), w: hw, h: bh },
-      difficulty: { x: x0, y: ry(2), w: hw, h: bh },
-      waves: { x: x1, y: ry(2), w: hw, h: bh },
-      speed: { x: x0, y: ry(3), w: hw, h: bh },
-      auto: { x: x1, y: ry(3), w: hw, h: bh },
-      sfx: { x: x0, y: ry(4), w: hw, h: bh },
-      stats: { x: x1, y: ry(4), w: hw, h: bh },
-      reset: { x: x0, y: ry(5), w: hw, h: bh },
-      stress: { x: x1, y: ry(5), w: hw, h: bh },
-      install: { x: x0, y: ry(6), w: hw, h: bh },
-      update: { x: x1, y: ry(6), w: hw, h: bh },
+      close: { x: px + pw - m - closeW, y: py + 4, w: closeW, h: bh },
+      map: { x: x0, y: ry(0), w: fw - mapDropW - g, h: bh },
+      'map-list': { x: x0 + fw - mapDropW, y: ry(0), w: mapDropW, h: bh },
+      p1: { x: x0, y: ry(1), w: pw4, h: bh },
+      p2: { x: x0 + (pw4 + pGap), y: ry(1), w: pw4, h: bh },
+      p3: { x: x0 + (pw4 + pGap) * 2, y: ry(1), w: pw4, h: bh },
+      p4: { x: x0 + (pw4 + pGap) * 3, y: ry(1), w: pw4, h: bh },
+      screen: { x: x0, y: ry(2), w: fw, h: bh },
+      difficulty: { x: x0, y: ry(3), w: hw, h: bh },
+      waves: { x: x1, y: ry(3), w: hw, h: bh },
+      speed: { x: x0, y: ry(4), w: hw, h: bh },
+      auto: { x: x1, y: ry(4), w: hw, h: bh },
+      sfx: { x: x0, y: ry(5), w: hw, h: bh },
+      stats: { x: x1, y: ry(5), w: hw, h: bh },
+      reset: { x: x0, y: ry(6), w: hw, h: bh },
+      stress: { x: x1, y: ry(6), w: hw, h: bh },
+      install: { x: x0, y: ry(7), w: hw, h: bh },
+      update: { x: x1, y: ry(7), w: hw, h: bh },
     };
   }
   const x0 = px + 20, hw = 194, gap = 12;
+  const mapDropW = 42, mapGap = 6;
+  const pGap = 4, pw4 = (hw - pGap * 3) / 4;
   return {
     close: { x: px + 440 - 46, y: py + 12, w: 34, h: 32 },
-    map: { x: x0, y: py + 58, w: 400, h: 36 },
-    players: { x: x0, y: py + 102, w: hw, h: 36 },
+    map: { x: x0, y: py + 58, w: 400 - mapDropW - mapGap, h: 36 },
+    'map-list': { x: x0 + 400 - mapDropW, y: py + 58, w: mapDropW, h: 36 },
+    p1: { x: x0, y: py + 102, w: pw4, h: 36 },
+    p2: { x: x0 + (pw4 + pGap), y: py + 102, w: pw4, h: 36 },
+    p3: { x: x0 + (pw4 + pGap) * 2, y: py + 102, w: pw4, h: 36 },
+    p4: { x: x0 + (pw4 + pGap) * 3, y: py + 102, w: pw4, h: 36 },
     screen: { x: x0 + hw + gap, y: py + 102, w: hw, h: 36 },
     difficulty: { x: x0, y: py + 146, w: hw, h: 36 },
     waves: { x: x0 + hw + gap, y: py + 146, w: hw, h: 36 },
@@ -602,6 +624,51 @@ export function settingsButtonRects(layout: LayoutDef): Record<SettingsButtonId,
     install: { x: x0, y: py + 322, w: hw, h: 36 },
     update: { x: x0 + hw + gap, y: py + 322, w: hw, h: 36 },
   };
+}
+
+export function mapDropdownRect(layout: LayoutDef): Rect {
+  const pr = settingsPanelRect(layout);
+  const sRects = settingsButtonRects(layout);
+  const phone = isPhoneLayout(layout);
+  const x = sRects.map.x;
+  const w = (sRects['map-list'].x + sRects['map-list'].w) - x;
+  const y = sRects.map.y + sRects.map.h + (phone ? 8 : 4);
+  const bottom = pr.y + pr.h - (phone ? 18 : 14);
+  return { x, y, w, h: Math.max(80, bottom - y) };
+}
+
+export function mapDropdownItemRects(layout: LayoutDef, mapCount: number): Rect[] {
+  if (mapCount <= 0) return [];
+  const dr = mapDropdownRect(layout);
+  const phone = isPhoneLayout(layout);
+  const pad = phone ? 10 : 8;
+  const gapX = phone ? 10 : 6;
+  const gapY = phone ? 8 : 4;
+  const cols = 2;
+  const rows = Math.max(1, Math.ceil(mapCount / cols));
+  const itemW = (dr.w - pad * 2 - gapX * (cols - 1)) / cols;
+  const maxItemH = phone ? 96 : 36;
+  const itemH = Math.min(maxItemH, (dr.h - pad * 2 - gapY * (rows - 1)) / rows);
+  const out: Rect[] = [];
+  for (let i = 0; i < mapCount; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    out.push({
+      x: dr.x + pad + col * (itemW + gapX),
+      y: dr.y + pad + row * (itemH + gapY),
+      w: itemW,
+      h: itemH,
+    });
+  }
+  return out;
+}
+
+export function hitMapDropdownItem(layout: LayoutDef, mapCount: number, x: number, y: number): number {
+  const items = mapDropdownItemRects(layout, mapCount);
+  for (let i = 0; i < items.length; i++) {
+    if (inRect(items[i], x, y)) return i;
+  }
+  return -1;
 }
 
 export function hitSettingsButton(layout: LayoutDef, x: number, y: number): SettingsButtonId | null {

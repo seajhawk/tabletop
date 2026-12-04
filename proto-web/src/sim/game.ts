@@ -571,6 +571,10 @@ export class Game {
     return out;
   }
 
+  get maps(): readonly MapDef[] {
+    return this.data.maps ?? [this.data.map];
+  }
+
   setMap(index: number): void {
     const len = this.data.maps?.length || 1;
     const idx = ((index % len) + len) % len;

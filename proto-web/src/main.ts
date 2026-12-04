@@ -5,7 +5,7 @@ import { Game } from './sim/game';
 import { FixedStepper } from './sim/stepper';
 import { InputController } from './input';
 import { attachPointerInput } from './inputDom';
-import { adaptLayout, cyclePlayersLayout, cycleScreenLayout, LAYOUTS, nextSoloDockSide, Viewport, type ButtonId, type LayoutDef, type SoloDockSide } from './layout';
+import { adaptLayout, cycleScreenLayout, LAYOUTS, nextSoloDockSide, selectPlayersLayout, Viewport, type ButtonId, type LayoutDef, type PlayerCount, type SoloDockSide } from './layout';
 import { Renderer } from './render';
 import { ScoreBook, browserStorage } from './scores';
 import { createBrowserPwa, canApplyGameUpdate } from './pwa';
@@ -149,14 +149,21 @@ async function main(): Promise<void> {
         input.cancelAll();
         game.reset();
         break;
-      case 'players': {
+      case 'p1':
+      case 'p2':
+      case 'p3':
+      case 'p4': {
+        const targetCount = Number(id[1]) as PlayerCount;
         const keepOpen = input.settingsOpen;
-        layoutIdx = cyclePlayersLayout(layoutIdx);
-        refreshLayout();
-        input.cancelAll(); // ownership / active players change: reset match and pointers together
-        input.settingsOpen = keepOpen;
-        game.reset(layout().playerCount);
-        renderer.setLayout(layout());
+        const nextIdx = selectPlayersLayout(layoutIdx, targetCount);
+        if (nextIdx !== layoutIdx) {
+          layoutIdx = nextIdx;
+          refreshLayout();
+          input.cancelAll(); // ownership / active players change: reset match and pointers together
+          input.settingsOpen = keepOpen;
+          game.reset(layout().playerCount);
+          renderer.setLayout(layout());
+        }
         renderer.toast(`Players: ${layout().playerCount}P (${layout().screenLabel})`, cx, cy, true);
         break;
       }
@@ -174,13 +181,17 @@ async function main(): Promise<void> {
         renderer.toast(`Screen: ${layout().screenLabel}`, cx, cy, true);
         break;
       }
+      case 'map-list': {
+        input.toggleMapDropdown();
+        break;
+      }
       case 'map': {
         const keepOpen = input.settingsOpen;
         input.cancelAll();
         input.settingsOpen = keepOpen;
         game.setMap(game.mapIndex + 1);
         audio.setTheme(game.currentMap.theme ?? 'space');
-        renderer.toast(`Theater: ${game.currentMap.name}`, cx, cy, true);
+        renderer.toast(`Map ${game.mapIndex + 1}: ${game.currentMap.name}`, cx, cy, true);
         break;
       }
       case 'install':
@@ -201,7 +212,7 @@ async function main(): Promise<void> {
         input.cancelAll();
         game.setMap(game.mapIndex + 1);
         audio.setTheme(game.currentMap.theme ?? 'space');
-        renderer.toast(`Theater: ${game.currentMap.name}`, layout().stageW / 2, layout().stageH / 2, true);
+        renderer.toast(`Map ${game.mapIndex + 1}: ${game.currentMap.name}`, layout().stageW / 2, layout().stageH / 2, true);
         break;
       case 'add-waves':
         if (game.addMoreWaves(5)) {
@@ -215,6 +226,15 @@ async function main(): Promise<void> {
   const input = new InputController(game, layout, {
     toast: (m, x, y, ok) => renderer.toast(m, x, y, ok),
     button: onButton,
+    selectMap: (mapIndex) => {
+      const keepOpen = input.settingsOpen;
+      const b = layout().board;
+      input.cancelAll();
+      input.settingsOpen = keepOpen;
+      game.setMap(mapIndex);
+      audio.setTheme(game.currentMap.theme ?? 'space');
+      renderer.toast(`Map ${game.mapIndex + 1}: ${game.currentMap.name}`, b.x + b.w / 2, b.y + b.h / 2, true);
+    },
     moveSoloDock: () => {
       soloDockSide = nextSoloDockSide(soloDockSide);
       const next = refreshLayout();

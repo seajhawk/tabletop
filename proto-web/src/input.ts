@@ -3,7 +3,7 @@ import type { Game, PlaceResult } from './sim/game';
 import type { SoundEvent } from './types';
 import { getTheater } from './theme';
 import {
-  activeTurretOrder, boardCellCenter, cellAt, dockUp, hitCreditChip, hitDockBody, hitDockSlot, hitHudButton, hitRadialButton, hitSettingsButton,
+  activeTurretOrder, boardCellCenter, cellAt, dockUp, hitCreditChip, hitDockBody, hitDockSlot, hitHudButton, hitMapDropdownItem, hitRadialButton, hitSettingsButton,
   hitSummaryButton, inRect, settingsPanelRect, type ButtonId, type Dock, type LayoutDef, type RadialAction,
 } from './layout';
 
@@ -29,6 +29,8 @@ export interface CreditDragState {
 type Press =
   | { kind: 'idle' }
   | { kind: 'button'; id: ButtonId }
+  | { kind: 'map-option'; index: number }
+  | { kind: 'dismiss-map-dropdown' }
   | { kind: 'dismiss-settings' }
   | { kind: 'drag' }
   | { kind: 'credit' }
@@ -40,6 +42,7 @@ type Press =
 export interface InputHooks {
   toast(msg: string, wx: number, wy: number, good: boolean): void;
   button(id: ButtonId): void;
+  selectMap?(mapIndex: number): void;
   moveSoloDock?(): void;
   creditFly?(fromPlayer: number, toPlayer: number, amount: number, fromX: number, fromY: number, toX: number, toY: number): void;
   sound?(ev: SoundEvent): void;
@@ -113,6 +116,7 @@ export class InputController {
   private readonly creditLastT = new Map<number, number>();
   private readonly shareAmounts = new Map<number, CreditTransferAmount>();
   settingsOpen = false;
+  mapDropdownOpen = false;
 
   constructor(private game: Game, private getLayout: () => LayoutDef, private hooks: InputHooks) {}
 
@@ -129,15 +133,25 @@ export class InputController {
 
   toggleSettings(): boolean {
     this.settingsOpen = !this.settingsOpen;
+    if (!this.settingsOpen) this.mapDropdownOpen = false;
     return this.settingsOpen;
   }
   closeSettings(): void {
     this.settingsOpen = false;
+    this.mapDropdownOpen = false;
+  }
+  toggleMapDropdown(): boolean {
+    this.mapDropdownOpen = !this.mapDropdownOpen;
+    return this.mapDropdownOpen;
   }
 
   get pointerCount(): number { return this.pointers.size; }
   isPressed(id: ButtonId): boolean {
     for (const p of this.pointers.values()) if (p.kind === 'button' && p.id === id) return true;
+    return false;
+  }
+  isMapOptionPressed(index: number): boolean {
+    for (const p of this.pointers.values()) if (p.kind === 'map-option' && p.index === index) return true;
     return false;
   }
 
@@ -149,6 +163,22 @@ export class InputController {
     // 0. Settings modal captures all pointer interactions while open.
     if (this.settingsOpen) {
       if (type === 'mouse' && button !== 0) return;
+      if (this.mapDropdownOpen) {
+        const optIdx = hitMapDropdownItem(layout, this.game.maps.length, x, y);
+        if (optIdx >= 0) { this.pointers.set(id, { kind: 'map-option', index: optIdx }); return; }
+        const sb = hitSettingsButton(layout, x, y);
+        if (sb === 'map-list' || sb === 'map' || sb === 'close') {
+          this.pointers.set(id, { kind: 'button', id: sb }); return;
+        }
+        if (inRect(settingsPanelRect(layout), x, y)) {
+          this.pointers.set(id, { kind: 'dismiss-map-dropdown' }); return;
+        }
+        if (hitHudButton(layout, x, y) === 'settings') {
+          this.pointers.set(id, { kind: 'button', id: 'settings' }); return;
+        }
+        this.pointers.set(id, { kind: 'dismiss-settings' });
+        return;
+      }
       const sb = hitSettingsButton(layout, x, y);
       if (sb) { this.pointers.set(id, { kind: 'button', id: sb }); return; }
       // A phone modal covers the HUD: blank panel space must not activate a hidden button.
@@ -279,6 +309,14 @@ export class InputController {
       const r = this.game.tryPlace(d.owner, d.turretId, d.cell.x, d.cell.y);
       this.hooks.toast(reasonText(r.reason, this.game.currentMap.theme), d.ax, d.ay, r.ok);
       this.hooks.sound?.(r.ok ? 'ui-place' : 'ui-error');
+    } else if (p.kind === 'map-option') {
+      const layout = this.getLayout();
+      if (this.settingsOpen && this.mapDropdownOpen && hitMapDropdownItem(layout, this.game.maps.length, x, y) === p.index) {
+        this.mapDropdownOpen = false;
+        this.hooks.selectMap?.(p.index);
+      }
+    } else if (p.kind === 'dismiss-map-dropdown') {
+      this.mapDropdownOpen = false;
     } else if (p.kind === 'dismiss-settings') {
       this.closeSettings();
     } else if (p.kind === 'button') {
@@ -402,6 +440,7 @@ export class InputController {
     this.creditLastT.clear();
     this.openRadials.clear();
     this.settingsOpen = false;
+    this.mapDropdownOpen = false;
   }
 
   /** Re-evaluate ghosts and prune stale radial menus against the live simulation (call every frame). */

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   adaptLayout, BOARD, boardCellCenter, boardCellSize, boardLocalToWorld, BUTTON_IDS, CELL, cellAt, CORNER_SCALE, creditChipRect, cyclePlayersLayout, cycleScreenLayout, DOCK_H, DOCK_W,
-  dockPolygon, dockToWorld, dockUp, hitCreditChip, hitDockBody, hitDockSlot, hitHudButton, hitRadialButton,
-  hitSettingsButton, hitSummaryButton, HUD_BUTTON_IDS, inRect, isPhoneLayout, LAYOUTS, layoutsForPlayers, nextSoloDockSide, PHONE_SETTINGS, polygonsOverlap, RADIAL_BTN_R,
-  radialButtons, rectPolygon, rectsOverlap, SETTINGS_BUTTON_IDS, settingsButtonRects, settingsPanelRect, slotRect, SOLO_DOCK_SIDES,
+  dockPolygon, dockToWorld, dockUp, hitCreditChip, hitDockBody, hitDockSlot, hitHudButton, hitMapDropdownItem, hitRadialButton,
+  hitSettingsButton, hitSummaryButton, HUD_BUTTON_IDS, inRect, isPhoneLayout, LAYOUTS, layoutsForPlayers, mapDropdownItemRects, mapDropdownRect, nextSoloDockSide, PHONE_SETTINGS, polygonsOverlap, RADIAL_BTN_R,
+  radialButtons, rectPolygon, rectsOverlap, selectPlayersLayout, SETTINGS_BUTTON_IDS, settingsButtonRects, settingsPanelRect, slotRect, SOLO_DOCK_SIDES,
   SUMMARY_BUTTON_IDS, summaryButtonRects, summaryCardRect, TURRET_ORDER, Viewport, WORLD_H, WORLD_W, worldToBoardLocal,
   worldToDock,
 } from '../src/layout';
@@ -359,7 +359,7 @@ describe('rotation-aware dock layout', () => {
 describe('hud + viewport', () => {
   it('always-on HUD buttons and settings/summary button IDs match contract', () => {
     expect(HUD_BUTTON_IDS).toEqual(['wave', 'pause', 'fullscreen', 'settings']);
-    expect(SETTINGS_BUTTON_IDS).toEqual(['map', 'players', 'screen', 'difficulty', 'waves', 'speed', 'auto', 'sfx', 'stats', 'reset', 'stress', 'install', 'update', 'close']);
+    expect(SETTINGS_BUTTON_IDS).toEqual(['map', 'map-list', 'p1', 'p2', 'p3', 'p4', 'screen', 'difficulty', 'waves', 'speed', 'auto', 'sfx', 'stats', 'reset', 'stress', 'install', 'update', 'close']);
     expect(SUMMARY_BUTTON_IDS).toEqual(['add-waves', 'play-again', 'next-map']);
     expect(BUTTON_IDS).toEqual([...HUD_BUTTON_IDS, ...SETTINGS_BUTTON_IDS, ...SUMMARY_BUTTON_IDS]);
     expect(TURRET_ORDER).toEqual(['pulse', 'plasma', 'stasis', 'railgun', 'swarm']);
@@ -500,17 +500,43 @@ describe('hud + viewport', () => {
 });
 
 describe('settings modal geometry', () => {
-  it('keeps the desktop panel and button geometry exactly as designed', () => {
+  it('selectPlayersLayout jumps directly to 1P-4P while preserving Phone vs Tabletop when available', () => {
+    const idx2pTable = LAYOUTS.findIndex(l => l.id === '2p-opposing');
+    const idx2pPhone = LAYOUTS.findIndex(l => l.id === '2p-phone');
+    expect(LAYOUTS[selectPlayersLayout(idx2pTable, 4)].playerCount).toBe(4);
+    expect(LAYOUTS[selectPlayersLayout(idx2pTable, 3)].playerCount).toBe(3);
+    expect(LAYOUTS[selectPlayersLayout(idx2pTable, 1)].id).toBe('1p-base');
+    expect(LAYOUTS[selectPlayersLayout(idx2pPhone, 1)].id).toBe('1p-phone');
+    expect(selectPlayersLayout(idx2pTable, 2)).toBe(idx2pTable);
+  });
+
+  it('keeps the desktop panel and button geometry cleanly laid out with direct 1P-4P and map dropdown', () => {
     for (const L of LAYOUTS.filter(l => l.stageW > l.stageH)) {
       const p = settingsPanelRect(L);
       expect(p).toEqual({ x: L.board.x + (L.board.w - 440) / 2, y: L.board.y + (L.board.h - 446) / 2, w: 440, h: 446 });
       const r = settingsButtonRects(L);
       expect(r.close).toEqual({ x: p.x + 394, y: p.y + 12, w: 34, h: 32 });
-      expect(r.map).toEqual({ x: p.x + 20, y: p.y + 58, w: 400, h: 36 });
+      expect(r.map).toEqual({ x: p.x + 20, y: p.y + 58, w: 352, h: 36 });
+      expect(r['map-list']).toEqual({ x: p.x + 378, y: p.y + 58, w: 42, h: 36 });
+      expect(r.p1.y).toBe(p.y + 102);
+      expect(r.p4.x + r.p4.w).toBeCloseTo(p.x + 20 + 194, 5);
+      expect(r.screen).toEqual({ x: p.x + 226, y: p.y + 102, w: 194, h: 36 });
       expect(r.difficulty).toEqual({ x: p.x + 20, y: p.y + 146, w: 194, h: 36 });
       expect(r.waves).toEqual({ x: p.x + 226, y: p.y + 146, w: 194, h: 36 });
       expect(r.auto).toEqual({ x: p.x + 226, y: p.y + 190, w: 194, h: 36 });
       expect(r.update).toEqual({ x: p.x + 226, y: p.y + 322, w: 194, h: 36 });
+
+      const dr = mapDropdownRect(L);
+      const items = mapDropdownItemRects(L, 16);
+      expect(items).toHaveLength(16);
+      for (let i = 0; i < items.length; i++) {
+        const itR = items[i];
+        expect(itR.x).toBeGreaterThanOrEqual(dr.x);
+        expect(itR.x + itR.w).toBeLessThanOrEqual(dr.x + dr.w + 1e-6);
+        expect(itR.y).toBeGreaterThanOrEqual(dr.y);
+        expect(itR.y + itR.h).toBeLessThanOrEqual(dr.y + dr.h + 1e-6);
+        expect(hitMapDropdownItem(L, 16, itR.x + itR.w / 2, itR.y + itR.h / 2)).toBe(i);
+      }
     }
   });
 
@@ -519,8 +545,17 @@ describe('settings modal geometry', () => {
       const panel = settingsPanelRect(L);
       const rects = settingsButtonRects(L);
 
-      it('has seven disjoint rows in the panel, ordered above the status and tip areas', () => {
-        const rows = [['map'], ['players', 'screen'], ['difficulty', 'waves'], ['speed', 'auto'], ['sfx', 'stats'], ['reset', 'stress'], ['install', 'update']] as const;
+      it('has eight disjoint rows in the panel, ordered above the status and tip areas', () => {
+        const rows = [
+          ['map', 'map-list'],
+          ['p1', 'p2', 'p3', 'p4'],
+          ['screen'],
+          ['difficulty', 'waves'],
+          ['speed', 'auto'],
+          ['sfx', 'stats'],
+          ['reset', 'stress'],
+          ['install', 'update'],
+        ] as const;
         let prevBottom = -Infinity;
         for (const row of rows) {
           const top = rects[row[0]].y;
@@ -537,9 +572,9 @@ describe('settings modal geometry', () => {
         for (const id of SETTINGS_BUTTON_IDS) {
           const r = rects[id];
           expect(r.x).toBeGreaterThanOrEqual(panel.x);
-          expect(r.x + r.w).toBeLessThanOrEqual(panel.x + panel.w);
+          expect(r.x + r.w).toBeLessThanOrEqual(panel.x + panel.w + 1e-6);
           expect(r.y).toBeGreaterThanOrEqual(panel.y);
-          expect(r.y + r.h).toBeLessThanOrEqual(panel.y + panel.h);
+          expect(r.y + r.h).toBeLessThanOrEqual(panel.y + panel.h + 1e-6);
         }
       });
 
@@ -558,7 +593,7 @@ describe('settings modal geometry', () => {
           const r = rects[id];
           expect(hitSettingsButton(L, r.x + r.w / 2, r.y + r.h / 2)).toBe(id);
         }
-        const between = (rects.map.y + rects.map.h + rects.players.y) / 2;
+        const between = (rects.map.y + rects.map.h + rects.p1.y) / 2;
         expect(hitSettingsButton(L, rects.map.x + 10, between)).toBeNull();
         expect(hitSettingsButton(L, panel.x + panel.w / 2, panel.y + PHONE_SETTINGS.statusTop + 10)).toBeNull();
         expect(hitSettingsButton(L, 2, 2)).toBeNull();

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CREDIT_TRANSFER_AMOUNT, InputController, reasonText, TOUCH_LIFT } from '../src/input';
 import { attachPointerInput } from '../src/inputDom';
 import {
-  boardCellCenter, CORNER_SCALE, creditChipRect, DOCK_W, dockToWorld, dockUp, hitDockSlot, LAYOUTS, radialButtons,
+  boardCellCenter, CORNER_SCALE, creditChipRect, DOCK_W, dockToWorld, dockUp, hitDockSlot, LAYOUTS, mapDropdownItemRects, radialButtons,
   settingsButtonRects, settingsPanelRect, slotRect, summaryButtonRects, TURRET_ORDER,
 } from '../src/layout';
 import { newGame } from './helpers';
@@ -842,5 +842,44 @@ describe('DOM pointer wiring', () => {
     input.pointerDown(21, pos.x, pos.y, 'mouse', 0, 100);
     input.pointerUp(21, pos.x, pos.y, 130);
     expect(moved).toBe(1);
+  });
+
+  it('direct player buttons (p1..p4) and map dropdown select a map immediately without cycling', () => {
+    const { game, layout } = setup(0);
+    const buttons: string[] = [];
+    const selectedMaps: number[] = [];
+    const input = new InputController(game, () => layout, {
+      toast: () => {},
+      button: id => {
+        buttons.push(id);
+        if (id === 'map-list') input.toggleMapDropdown();
+      },
+      selectMap: idx => selectedMaps.push(idx),
+    });
+
+    input.toggleSettings();
+    const sRects = settingsButtonRects(layout);
+    // Tap 3P directly
+    const p3 = sRects.p3;
+    input.pointerDown(1, p3.x + p3.w / 2, p3.y + p3.h / 2, 'mouse', 0, 10);
+    input.pointerUp(1, p3.x + p3.w / 2, p3.y + p3.h / 2, 20);
+    expect(buttons).toEqual(['p3']);
+
+    // Open map dropdown via map-list button
+    const ml = sRects['map-list'];
+    input.pointerDown(2, ml.x + ml.w / 2, ml.y + ml.h / 2, 'mouse', 0, 30);
+    input.pointerUp(2, ml.x + ml.w / 2, ml.y + ml.h / 2, 40);
+    expect(input.mapDropdownOpen).toBe(true);
+
+    // Select map #16 (index 15) directly from dropdown
+    const items = mapDropdownItemRects(layout, game.maps.length);
+    const lastIdx = game.maps.length - 1;
+    const item = items[lastIdx];
+    input.pointerDown(3, item.x + item.w / 2, item.y + item.h / 2, 'mouse', 0, 50);
+    expect(input.isMapOptionPressed(lastIdx)).toBe(true);
+    input.pointerUp(3, item.x + item.w / 2, item.y + item.h / 2, 60);
+    expect(selectedMaps).toEqual([lastIdx]);
+    expect(input.mapDropdownOpen).toBe(false);
+    expect(input.settingsOpen).toBe(true);
   });
 });
